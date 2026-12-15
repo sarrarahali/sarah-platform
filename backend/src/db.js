@@ -52,6 +52,7 @@ const initDb = async () => {
 
       ALTER TABLE apps ADD COLUMN IF NOT EXISTS env_vars JSONB DEFAULT '{}'::jsonb;
       ALTER TABLE apps ADD COLUMN IF NOT EXISTS structure JSONB;
+      ALTER TABLE apps DROP CONSTRAINT IF EXISTS apps_name_key;
     `)
     console.log('[DB] Schéma PostgreSQL initialisé avec succès.')
   } catch (e) {

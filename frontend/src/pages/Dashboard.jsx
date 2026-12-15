@@ -94,7 +94,10 @@ export default function Dashboard() {
       setApiOffline(false)
       fetchApps()
     } catch (err) {
-      if (!err.response) {
+      if (err.response?.status === 401) {
+        logout()
+        navigate('/login')
+      } else if (!err.response) {
         setApiOffline(true)
         setZipError("Impossible de contacter l'API Backend (port 3000). Vérifiez que le serveur tourne et que le port 3000 est ouvert sur AWS.")
       } else {
@@ -134,7 +137,10 @@ export default function Dashboard() {
           })
         } catch (cleanupErr) {}
       }
-      if (!err.response) {
+      if (err.response?.status === 401) {
+        logout()
+        navigate('/login')
+      } else if (!err.response) {
         setApiOffline(true)
         setGitError("Impossible de contacter l'API Backend (port 3000). Vérifiez que le serveur backend est démarré et que le port 3000 est ouvert dans AWS.")
       } else {

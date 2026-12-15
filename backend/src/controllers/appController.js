@@ -2,8 +2,11 @@ const pool = require('../db')
 const { execSync } = require('child_process')
 
 const createApp = async (req, res) => {
-  const { name } = req.body
+  const name = req.body?.name ? String(req.body.name).trim() : ''
   const userId = req.user.id
+  if (!name) {
+    return res.status(400).json({ error: "Le nom de l'application est requis." })
+  }
   try {
     const result = await pool.query(
       'INSERT INTO apps (name, user_id) VALUES ($1, $2) RETURNING *',
@@ -11,7 +14,14 @@ const createApp = async (req, res) => {
     )
     res.status(201).json({ app: result.rows[0] })
   } catch (err) {
-    res.status(400).json({ error: 'Nom déjà utilisé ou invalide' })
+    console.error('[CREATE APP ERROR]', err.code, err.message)
+    if (err.code === '23503') {
+      return res.status(401).json({ error: 'Session expirée : utilisateur introuvable en base. Veuillez vous reconnecter.' })
+    }
+    if (err.code === '23505') {
+      return res.status(400).json({ error: 'Une application avec ce nom existe déjà.' })
+    }
+    res.status(400).json({ error: `Erreur création application : ${err.message}` })
   }
 }
 
