@@ -6,6 +6,7 @@ import { API_BASE_URL } from '../config'
 export default function Register() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const navigate = useNavigate()
@@ -84,12 +85,31 @@ export default function Register() {
             <label style={{ color: '#555', fontSize: '0.85rem', display: 'block', marginBottom: '0.5rem' }}>
               Mot de passe
             </label>
-            <input
-              type="password"
-              placeholder="••••••••"
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-            />
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <input
+                type={showPassword ? 'text' : 'password'}
+                placeholder="••••••••"
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                style={{ paddingRight: '3rem' }}
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                style={{
+                  position: 'absolute',
+                  right: '8px',
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#64748b',
+                  fontSize: '0.75rem',
+                  cursor: 'pointer'
+                }}
+              >
+                {showPassword ? 'Masquer' : 'Voir'}
+              </button>
+            </div>
           </div>
           <button type="submit" style={{
             width: '100%',

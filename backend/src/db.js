@@ -54,6 +54,19 @@ const initDb = async () => {
       ALTER TABLE apps ADD COLUMN IF NOT EXISTS structure JSONB;
       ALTER TABLE apps DROP CONSTRAINT IF EXISTS apps_name_key;
     `)
+
+    // Ensure default user exists when database is empty
+    const countRes = await pool.query('SELECT COUNT(*) FROM users')
+    if (parseInt(countRes.rows[0].count, 10) === 0) {
+      const bcrypt = require('bcryptjs')
+      const hashed = await bcrypt.hash('admin123', 10)
+      await pool.query(
+        'INSERT INTO users (email, password) VALUES ($1, $2) ON CONFLICT (email) DO NOTHING',
+        ['sarrarahali816@gmail.com', hashed]
+      )
+      console.log('[DB] Compte par défaut initialisé : sarrarahali816@gmail.com')
+    }
+
     console.log('[DB] Schéma PostgreSQL initialisé avec succès.')
   } catch (e) {
     console.warn('[DB] Init Warning:', e.message)
