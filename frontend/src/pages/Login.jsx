@@ -109,7 +109,7 @@ export default function Login() {
 
         <p style={{ textAlign: 'center', marginTop: '1.5rem', color: '#888', fontSize: '0.9rem' }}>
           Pas de compte ?{' '}
-          <Link to="/register" style={{ color: '#7c3aed' }}>S inscrire</Link>
+          <Link to="/register" style={{ color: '#7c3aed' }}>S'inscrire</Link>
         </p>
       </div>
     </div>

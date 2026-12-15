@@ -182,13 +182,16 @@ CMD ["nginx", "-g", "daemon off;"]
 `
       exposePort = 80
     } else {
+      const startCmd = pkg.scripts?.start
+        ? '["npm", "start"]'
+        : `["node", "${fs.existsSync(path.join(buildDir, mainFile)) ? mainFile : (fs.existsSync(path.join(buildDir, 'server.js')) ? 'server.js' : (fs.existsSync(path.join(buildDir, 'app.js')) ? 'app.js' : mainFile))}"]`
       dockerfile = `FROM node:18-alpine
 WORKDIR /app
 COPY package*.json ./
 RUN npm install --production --legacy-peer-deps
 COPY . .
 EXPOSE 3000
-CMD ["node", "${mainFile}"]
+CMD ${startCmd}
 `
     }
 
@@ -215,13 +218,16 @@ CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
 `
       exposePort = 8000
     } else {
+      const pyEntry = fs.existsSync(path.join(buildDir, 'app.py'))
+        ? 'app.py'
+        : (fs.existsSync(path.join(buildDir, 'main.py')) ? 'main.py' : 'app.py')
       dockerfile = `FROM python:3.11-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 COPY . .
 EXPOSE 5000
-CMD ["python", "app.py"]
+CMD ["python", "${pyEntry}"]
 `
       exposePort = 5000
     }

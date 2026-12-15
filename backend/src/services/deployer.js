@@ -1,7 +1,7 @@
 const { execSync } = require('child_process')
 const pool = require('../db')
 
-const deployApp = async (imageName, appId, exposePort = 3000, dbEnv = {}, networkName = null) => {
+const deployApp = async (imageName, appId, exposePort = 3000, dbEnv = {}, networkName = null, publicHost = null) => {
   const containerName = `sarah-container-${appId}`
 
   console.log(`[DEPLOY] Lancement conteneur ${containerName}`)
@@ -55,7 +55,8 @@ const deployApp = async (imageName, appId, exposePort = 3000, dbEnv = {}, networ
 
   if (!launched) throw new Error('No available port found')
 
-  const url = `http://localhost:${port}`
+  const host = process.env.PUBLIC_HOST || publicHost || '23.22.191.227'
+  const url = `http://${host}:${port}`
   console.log(`[DEPLOY] Application disponible sur ${url}`)
 
   await pool.query(

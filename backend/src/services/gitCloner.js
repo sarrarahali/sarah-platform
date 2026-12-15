@@ -10,7 +10,10 @@ const cloneRepo = async (repoUrl) => {
   console.log(`[GIT] Clonage de ${repoUrl}`)
   fs.mkdirSync(cloneDir, { recursive: true })
 
-  const git = simpleGit()
+  const git = simpleGit({
+    config: ['credential.helper='],
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+  })
 
   try {
     await git.clone(repoUrl, cloneDir)

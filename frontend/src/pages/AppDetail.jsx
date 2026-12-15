@@ -187,6 +187,9 @@ export default function AppDetail() {
 
   const appStatus = app?.status || 'unknown'
   const isRunning = appStatus === 'running'
+  const publicUrl = app?.url
+    ? app.url.replace('localhost', window.location.hostname).replace('127.0.0.1', window.location.hostname)
+    : ''
 
   return (
     <div style={{ maxWidth: '900px', margin: '0 auto', padding: '2rem 1rem' }}>
@@ -317,16 +320,16 @@ export default function AppDetail() {
             </div>
           </div>
 
-          {app.url && (
+          {publicUrl && (
             <div style={{ marginTop: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <span style={{ fontSize: '0.85rem', color: '#64748b' }}>URL d'accès :</span>
-              <a href={app.url} target="_blank" rel="noreferrer" style={{
+              <a href={publicUrl} target="_blank" rel="noreferrer" style={{
                 color: '#7c3aed',
                 fontSize: '0.9rem',
                 fontWeight: '600',
                 textDecoration: 'none'
               }}>
-                {app.url} ↗
+                {publicUrl} ↗
               </a>
             </div>
           )}

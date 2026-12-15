@@ -110,9 +110,10 @@ router.post('/:id/upload', upload.single('file'), async (req, res) => {
     }
 
     if (result.isCompose) {
+      const publicHost = process.env.PUBLIC_HOST || req.hostname || '23.22.191.227'
       await pool.query(
         'UPDATE apps SET url = $1, port = $2, status = $3 WHERE id = $4',
-        [`http://localhost:${exposePort}`, exposePort, 'running', id]
+        [`http://${publicHost}:${exposePort}`, exposePort, 'running', id]
       )
       await pool.query(
         'UPDATE deployments SET status = $1, image_name = $2 WHERE id = $3',
@@ -132,7 +133,7 @@ router.post('/:id/upload', upload.single('file'), async (req, res) => {
       networkName = dbResult.networkName
     }
 
-    const { url, port } = await deployApp(imageName, id, exposePort, dbEnv, networkName)
+    const { url, port } = await deployApp(imageName, id, exposePort, dbEnv, networkName, req.hostname)
 
     await pool.query(
       'UPDATE apps SET url = $1, port = $2 WHERE id = $3',
@@ -160,17 +161,25 @@ router.post('/:id/upload', upload.single('file'), async (req, res) => {
 })
 
 router.post('/:id/git', async (req, res) => {
-  const { repoUrl } = req.body
-  if (!repoUrl) return res.status(400).json({ error: 'URL du repo manquante' })
+  const rawUrl = req.body?.repoUrl ? String(req.body.repoUrl).trim() : ''
+  if (!rawUrl) return res.status(400).json({ error: 'URL du dépôt manquante.' })
+  if (!/^https?:\/\/[^\s]+$/i.test(rawUrl)) {
+    return res.status(400).json({ error: 'URL invalide. Utilisez une URL GitHub HTTPS publique (ex: https://github.com/utilisateur/depot.git).' })
+  }
 
+  const repoUrl = rawUrl
   const { id } = req.params
   const appName = `app-${id}`
 
   try {
     const { execSync } = require('child_process')
-    execSync(`git ls-remote ${repoUrl}`, { stdio: 'pipe', timeout: 10000 })
+    execSync(`git ls-remote "${repoUrl}"`, {
+      stdio: 'pipe',
+      timeout: 15000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+    })
   } catch (e) {
-    return res.status(400).json({ error: 'Repository inaccessible. Verifiez que le repo est public et que l URL est correcte.' })
+    return res.status(400).json({ error: 'Dépôt GitHub introuvable ou privé. Vérifiez que le dépôt existe et qu\'il est public.' })
   }
 
   res.json({ message: 'Clone git en cours, build et deploiement...' })
@@ -197,9 +206,10 @@ router.post('/:id/git', async (req, res) => {
     }
 
     if (result.isCompose) {
+      const publicHost = process.env.PUBLIC_HOST || req.hostname || '23.22.191.227'
       await pool.query(
         'UPDATE apps SET url = $1, port = $2, status = $3 WHERE id = $4',
-        [`http://localhost:${exposePort}`, exposePort, 'running', id]
+        [`http://${publicHost}:${exposePort}`, exposePort, 'running', id]
       )
       await pool.query(
         'UPDATE deployments SET status = $1, image_name = $2 WHERE id = $3',
@@ -219,7 +229,7 @@ router.post('/:id/git', async (req, res) => {
       networkName = dbResult.networkName
     }
 
-    const { url, port } = await deployApp(imageName, id, exposePort, dbEnv, networkName)
+    const { url, port } = await deployApp(imageName, id, exposePort, dbEnv, networkName, req.hostname)
 
     await pool.query(
       'UPDATE apps SET url = $1, port = $2 WHERE id = $3',

@@ -19,7 +19,7 @@ export default function Register() {
       })
       navigate('/login')
     } catch (err) {
-      setError('Email deja utilise')
+      setError('Email déjà utilisé')
     }
     setLoading(false)
   }
@@ -100,12 +100,12 @@ export default function Register() {
             fontSize: '1rem',
             fontWeight: '600'
           }}>
-            {loading ? 'Creation...' : 'S inscrire'}
+            {loading ? 'Création...' : "S'inscrire"}
           </button>
         </form>
 
         <p style={{ textAlign: 'center', marginTop: '1.5rem', color: '#888', fontSize: '0.9rem' }}>
-          Deja un compte ?{' '}
+          Déjà un compte ?{' '}
           <Link to="/login" style={{ color: '#7c3aed' }}>Se connecter</Link>
         </p>
       </div>

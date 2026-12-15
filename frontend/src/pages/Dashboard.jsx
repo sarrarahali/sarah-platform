@@ -9,20 +9,36 @@ export default function Dashboard() {
   const [name, setName] = useState('')
   const [file, setFile] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [zipError, setZipError] = useState('')
   const [gitUrl, setGitUrl] = useState('')
   const [gitName, setGitName] = useState('')
   const [gitLoading, setGitLoading] = useState(false)
   const [gitError, setGitError] = useState('')
+  const [apiOffline, setApiOffline] = useState(false)
   const { token, logout } = useAuth()
   const navigate = useNavigate()
+
+  const formatPublicUrl = (url) => {
+    if (!url) return ''
+    return url.replace('localhost', window.location.hostname).replace('127.0.0.1', window.location.hostname)
+  }
 
   const fetchApps = async () => {
     try {
       const res = await axios.get(`${API_BASE_URL}/api/apps`, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${token}` },
+        timeout: 8000
       })
-      setApps(res.data.apps)
-    } catch (err) {}
+      setApps(res.data.apps || [])
+      setApiOffline(false)
+    } catch (err) {
+      if (err.response?.status === 401) {
+        logout()
+        navigate('/login')
+      } else if (!err.response) {
+        setApiOffline(true)
+      }
+    }
   }
 
   useEffect(() => {
@@ -34,10 +50,19 @@ export default function Dashboard() {
 
   const timeAgo = (dateStr) => {
     const diff = Math.floor((new Date() - new Date(dateStr)) / 1000)
-    if (diff < 60) return `${diff}s ago`
-    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`
-    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`
-    return `${Math.floor(diff / 86400)}d ago`
+    if (diff < 60) return `il y a ${diff}s`
+    if (diff < 3600) return `il y a ${Math.floor(diff / 60)} min`
+    if (diff < 86400) return `il y a ${Math.floor(diff / 3600)}h`
+    return `il y a ${Math.floor(diff / 86400)}j`
+  }
+
+  const translateStatus = (status) => {
+    if (status === 'running') return 'En cours'
+    if (status === 'failed') return 'Échouée'
+    if (status === 'building') return 'Construction...'
+    if (status === 'stopped') return 'Arrêtée'
+    if (status === 'created') return 'Créée'
+    return status
   }
 
   const running = apps.filter(a => a.status === 'running').length
@@ -45,12 +70,14 @@ export default function Dashboard() {
 
   const createApp = async (e) => {
     e.preventDefault()
+    if (!name.trim()) return
     setLoading(true)
+    setZipError('')
     try {
       const res = await axios.post(
         `${API_BASE_URL}/api/apps`,
-        { name },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { name: name.trim() },
+        { headers: { Authorization: `Bearer ${token}` }, timeout: 10000 }
       )
       const appId = res.data.app.id
       if (file) {
@@ -59,41 +86,60 @@ export default function Dashboard() {
         await axios.post(
           `${API_BASE_URL}/api/apps/${appId}/upload`,
           formData,
-          { headers: { Authorization: `Bearer ${token}` } }
+          { headers: { Authorization: `Bearer ${token}` }, timeout: 30000 }
         )
       }
       setName('')
       setFile(null)
+      setApiOffline(false)
       fetchApps()
     } catch (err) {
-      alert('Error creating app')
+      if (!err.response) {
+        setApiOffline(true)
+        setZipError("Impossible de contacter l'API Backend (port 3000). Vérifiez que le serveur tourne et que le port 3000 est ouvert sur AWS.")
+      } else {
+        setZipError(err.response?.data?.error || "Erreur lors de la création ou de l'envoi de l'archive ZIP.")
+      }
     }
     setLoading(false)
   }
 
   const deployFromGit = async (e) => {
     e.preventDefault()
-    if (!gitUrl || !gitName) return
+    if (!gitUrl.trim() || !gitName.trim()) return
     setGitLoading(true)
     setGitError('')
+    let createdAppId = null
     try {
       const res = await axios.post(
         `${API_BASE_URL}/api/apps`,
-        { name: gitName },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { name: gitName.trim() },
+        { headers: { Authorization: `Bearer ${token}` }, timeout: 10000 }
       )
-      const appId = res.data.app.id
+      createdAppId = res.data.app.id
       await axios.post(
-        `${API_BASE_URL}/api/apps/${appId}/git`,
-        { repoUrl: gitUrl },
-        { headers: { Authorization: `Bearer ${token}` } }
+        `${API_BASE_URL}/api/apps/${createdAppId}/git`,
+        { repoUrl: gitUrl.trim() },
+        { headers: { Authorization: `Bearer ${token}` }, timeout: 20000 }
       )
       setGitUrl('')
       setGitName('')
+      setApiOffline(false)
       fetchApps()
     } catch (err) {
-      const msg = err.response?.data?.error || 'Error: check that the repo is public'
-      setGitError(msg)
+      if (createdAppId && err.response?.status === 400) {
+        try {
+          await axios.delete(`${API_BASE_URL}/api/apps/${createdAppId}`, {
+            headers: { Authorization: `Bearer ${token}` }
+          })
+        } catch (cleanupErr) {}
+      }
+      if (!err.response) {
+        setApiOffline(true)
+        setGitError("Impossible de contacter l'API Backend (port 3000). Vérifiez que le serveur backend est démarré et que le port 3000 est ouvert dans AWS.")
+      } else {
+        setGitError(err.response?.data?.error || "Erreur : vérifiez que le dépôt GitHub existe et qu'il est bien public.")
+      }
       fetchApps()
     }
     setGitLoading(false)
@@ -107,7 +153,7 @@ export default function Dashboard() {
       })
       fetchApps()
     } catch (err) {
-      alert('Erreur lors de la suppression de l application')
+      alert("Erreur lors de la suppression de l'application")
     }
   }
 
@@ -146,69 +192,29 @@ export default function Dashboard() {
 
   return (
     <div style={{ minHeight: '100vh', background: '#f4f6f8' }}>
-
-      {/* Navbar */}
-      <nav style={{
-        background: '#fff',
-        borderBottom: '0.5px solid #e5e7eb',
-        padding: '0 24px',
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        height: '50px',
-        position: 'sticky',
-        top: 0,
-        zIndex: 100
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <div style={{
-            width: '28px', height: '26px', background: '#7c3aed',
-            borderRadius: '6px', display: 'flex', alignItems: 'center',
-            justifyContent: 'center', color: '#fff', fontSize: '11px', fontWeight: '700'
-          }}>ND</div>
-          <span style={{ fontSize: '14px', fontWeight: '600', color: '#111' }}>NexusDeploy</span>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <a
-            href={`http://${window.location.hostname}:3001`}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{
-              fontSize: '12px',
-              color: '#7c3aed',
-              border: '0.5px solid #c4b5fd',
-              padding: '4px 10px',
-              borderRadius: '6px',
-              background: '#f5f3ff',
-              textDecoration: 'none',
-              fontWeight: '500',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px'
-            }}
-          >
-            📊 Grafana
-          </a>
-          <div style={{ width: '0.5px', height: '14px', background: '#e5e7eb' }} />
-          <span style={{ fontSize: '12px', color: '#888' }}>
-            {token ? JSON.parse(atob(token.split('.')[1])).email : ''}
-          </span>
-          <div style={{ width: '0.5px', height: '14px', background: '#e5e7eb' }} />
-          <button onClick={logout} style={{
-            fontSize: '12px', color: '#555', border: '0.5px solid #e5e7eb',
-            padding: '4px 12px', borderRadius: '6px', background: '#fff', cursor: 'pointer'
-          }}>Sign out</button>
-        </div>
-      </nav>
-
       <div style={{ maxWidth: '900px', margin: '0 auto', padding: '24px 20px' }}>
 
-        {/* Stats */}
+        {apiOffline && (
+          <div style={{
+            background: '#fffbeb',
+            border: '1px solid #f59e0b',
+            color: '#92400e',
+            borderRadius: '10px',
+            padding: '12px 16px',
+            marginBottom: '16px',
+            fontSize: '12.5px',
+            lineHeight: '1.5'
+          }}>
+            <strong>⚠️ Serveur Backend (port 3000) injoignable :</strong> Votre interface web est ouverte, mais elle n'arrive pas à joindre l'API sur le port <code>3000</code>. Vérifiez sur votre serveur AWS EC2 que le backend tourne et que le port <strong>3000</strong> est ouvert dans le <em>Security Group</em>.
+          </div>
+        )}
+
+        {/* Statistiques */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', marginBottom: '20px' }}>
           {[
-            { label: 'Total apps', value: apps.length, color: '#111' },
-            { label: 'Running', value: running, color: '#16a34a' },
-            { label: 'Failed', value: failed, color: '#e53e3e' }
+            { label: 'Total applications', value: apps.length, color: '#111' },
+            { label: 'En cours', value: running, color: '#16a34a' },
+            { label: 'Échouées', value: failed, color: '#e53e3e' }
           ].map((s, i) => (
             <div key={i} style={{
               background: '#fff', border: '0.5px solid #e5e7eb',
@@ -220,18 +226,27 @@ export default function Dashboard() {
           ))}
         </div>
 
-        {/* Deploy section */}
+        {/* Section Déploiement */}
         <div style={{
           background: '#fff', border: '0.5px solid #e5e7eb',
           borderRadius: '12px', padding: '16px', marginBottom: '20px'
         }}>
           <div style={{ fontSize: '12px', fontWeight: '500', color: '#555', marginBottom: '10px' }}>
-            Deploy via ZIP
+            Déployer via ZIP
           </div>
+          {zipError && (
+            <div style={{
+              background: '#fff5f5', border: '0.5px solid #fca5a5',
+              borderRadius: '7px', padding: '8px 12px', marginBottom: '10px',
+              fontSize: '12px', color: '#e53e3e'
+            }}>
+              {zipError}
+            </div>
+          )}
           <form onSubmit={createApp} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '14px' }}>
             <input
               type="text"
-              placeholder="App name"
+              placeholder="Nom de l'application"
               value={name}
               onChange={e => setName(e.target.value)}
               style={{
@@ -248,7 +263,7 @@ export default function Dashboard() {
               color: file ? '#7c3aed' : '#888', background: '#fafafa',
               whiteSpace: 'nowrap'
             }}>
-              {file ? file.name : 'Choose ZIP file'}
+              {file ? file.name : 'Choisir un fichier ZIP'}
               <input type="file" accept=".zip" onChange={e => setFile(e.target.files[0])} style={{ display: 'none' }} />
             </label>
             <button type="submit" style={{
@@ -256,12 +271,12 @@ export default function Dashboard() {
               color: '#fff', border: 'none', borderRadius: '7px',
               padding: '0 16px', fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap'
             }}>
-              {loading ? 'Deploying...' : 'Deploy'}
+              {loading ? 'Déploiement...' : 'Déployer'}
             </button>
           </form>
 
           <div style={{ fontSize: '12px', fontWeight: '500', color: '#555', marginBottom: '10px' }}>
-            Deploy from GitHub
+            Déployer depuis GitHub
           </div>
           {gitError && (
             <div style={{
@@ -275,7 +290,7 @@ export default function Dashboard() {
           <form onSubmit={deployFromGit} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <input
               type="text"
-              placeholder="App name"
+              placeholder="Nom de l'application"
               value={gitName}
               onChange={e => setGitName(e.target.value)}
               style={{
@@ -287,7 +302,7 @@ export default function Dashboard() {
             />
             <input
               type="text"
-              placeholder="https://github.com/user/repo"
+              placeholder="https://github.com/utilisateur/depot"
               value={gitUrl}
               onChange={e => setGitUrl(e.target.value)}
               style={{
@@ -302,15 +317,15 @@ export default function Dashboard() {
               color: '#fff', border: 'none', borderRadius: '7px',
               padding: '0 16px', fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap'
             }}>
-              {gitLoading ? 'Cloning...' : 'Clone & deploy'}
+              {gitLoading ? 'Clonage...' : 'Cloner et déployer'}
             </button>
           </form>
         </div>
 
-        {/* Apps list */}
+        {/* Liste des applications */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
           <span style={{ fontSize: '13px', fontWeight: '500', color: '#111' }}>
-            My applications ({apps.length})
+            Mes applications ({apps.length})
           </span>
         </div>
 
@@ -320,54 +335,57 @@ export default function Dashboard() {
             borderRadius: '12px', padding: '40px',
             textAlign: 'center', color: '#aaa', fontSize: '13px'
           }}>
-            No applications deployed yet
+            Aucune application déployée pour le moment
           </div>
         )}
 
-        {apps.map(app => (
-          <div key={app.id} style={{
-            background: '#fff',
-            border: '0.5px solid #e5e7eb',
-            borderLeft: `3px solid ${statusColor(app.status)}`,
-            borderRadius: '0 10px 10px 0',
-            padding: '12px 16px',
-            marginBottom: '8px'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '13px', fontWeight: '500', color: '#111' }}>{app.name}</span>
-                <span style={badgeStyle(app.status)}>{app.status}</span>
-                {getStackBadge(app.structure)}
+        {apps.map(app => {
+          const publicUrl = formatPublicUrl(app.url)
+          return (
+            <div key={app.id} style={{
+              background: '#fff',
+              border: '0.5px solid #e5e7eb',
+              borderLeft: `3px solid ${statusColor(app.status)}`,
+              borderRadius: '0 10px 10px 0',
+              padding: '12px 16px',
+              marginBottom: '8px'
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ fontSize: '13px', fontWeight: '500', color: '#111' }}>{app.name}</span>
+                  <span style={badgeStyle(app.status)}>{translateStatus(app.status)}</span>
+                  {getStackBadge(app.structure)}
+                </div>
+                <div style={{ display: 'flex', gap: '5px' }}>
+                  <Link to={`/app/${app.id}`} style={{
+                    fontSize: '11px', border: '0.5px solid #e5e7eb',
+                    borderRadius: '5px', padding: '3px 10px',
+                    background: '#fff', color: '#555', textDecoration: 'none'
+                  }}>Détails</Link>
+                  <button onClick={() => deleteApp(app.id)} style={{
+                    fontSize: '11px', border: '0.5px solid #fca5a5',
+                    borderRadius: '5px', padding: '3px 10px',
+                    background: '#fff', color: '#e53e3e', cursor: 'pointer'
+                  }}>Supprimer</button>
+                </div>
               </div>
-              <div style={{ display: 'flex', gap: '5px' }}>
-                <Link to={`/app/${app.id}`} style={{
-                  fontSize: '11px', border: '0.5px solid #e5e7eb',
-                  borderRadius: '5px', padding: '3px 10px',
-                  background: '#fff', color: '#555', textDecoration: 'none'
-                }}>Details</Link>
-                <button onClick={() => deleteApp(app.id)} style={{
-                  fontSize: '11px', border: '0.5px solid #fca5a5',
-                  borderRadius: '5px', padding: '3px 10px',
-                  background: '#fff', color: '#e53e3e', cursor: 'pointer'
-                }}>Delete</button>
-              </div>
-            </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              {app.url && (
-                <a href={app.url} target="_blank" rel="noreferrer" style={{ fontSize: '11px', color: '#7c3aed' }}>
-                  {app.url}
-                </a>
-              )}
-              {app.url && <div style={{ width: '0.5px', height: '10px', background: '#e5e7eb' }} />}
-              <span style={{ fontSize: '11px', color: '#aaa' }}>
-                {app.status === 'building' ? 'Build in progress...' :
-                 app.status === 'created' ? 'Not deployed yet' :
-                 `deployed ${timeAgo(app.created_at)}`}
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                {publicUrl && (
+                  <a href={publicUrl} target="_blank" rel="noreferrer" style={{ fontSize: '11px', color: '#7c3aed' }}>
+                    {publicUrl}
+                  </a>
+                )}
+                {publicUrl && <div style={{ width: '0.5px', height: '10px', background: '#e5e7eb' }} />}
+                <span style={{ fontSize: '11px', color: '#aaa' }}>
+                  {app.status === 'building' ? 'Build en cours...' :
+                   app.status === 'created' ? 'Pas encore déployée' :
+                   `déployée ${timeAgo(app.created_at)}`}
+                </span>
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
     </div>
   )
