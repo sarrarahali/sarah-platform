@@ -1,0 +1,95 @@
+name: NexusDeploy CI/CD
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DB_USER: nexusdeploy
+      DB_NAME: nexusdeploy
+      DB_HOST: 127.0.0.1
+      DB_PORT: '54329'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - run: npm ci --prefix backend
+      - run: npm ci --prefix frontend
+      - run: npm test --prefix backend
+      - run: npm run build --prefix frontend
+      - run: docker build -t nexusdeploy-backend:ci backend
+      - name: Run Docker deployment regression tests
+        shell: bash
+        run: |
+          export DB_PASSWORD=$(node -p "require('crypto').randomBytes(32).toString('hex')")
+          export JWT_SECRET=$(node -p "require('crypto').randomBytes(32).toString('hex')")
+          node scripts/prepare-demo.cjs
+          node backend/src/app.js > api.log 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" "${cloud_pid:-}" 2>/dev/null || true; docker compose down -v' EXIT
+          curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:3000/health
+          node scripts/smoke-demo.cjs
+          node scripts/smoke-compose.cjs
+          DEPLOYMENT_MODE=cloud FRONTEND_ORIGIN=https://nexusdeploy.example.test PORT=3200 node backend/src/app.js >> api.log 2>&1 &
+          cloud_pid=$!
+          curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:3200/health
+          node scripts/smoke-cloud.cjs http://127.0.0.1:3200 https://nexusdeploy.example.test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: api-log
+          path: api.log
+
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.CLOUD_DEPLOY == 'true'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: nexusdeploy-production
+      cancel-in-progress: false
+    env:
+      API_URL: ${{ vars.RAILWAY_API_URL }}
+      FRONTEND_URL: ${{ vars.VERCEL_FRONTEND_URL }}
+      RAILWAY_SERVICE: ${{ vars.RAILWAY_SERVICE }}
+      RAILWAY_ENVIRONMENT: ${{ vars.RAILWAY_ENVIRONMENT }}
+      RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check release configuration
+        shell: bash
+        run: |
+          for key in API_URL FRONTEND_URL RAILWAY_SERVICE RAILWAY_ENVIRONMENT RAILWAY_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID VERCEL_TOKEN; do
+            if [[ -z ${!key} ]]; then echo "Missing $key" >&2; exit 1; fi
+          done
+      - name: Deploy API on Railway
+        run: npx --yes @railway/cli@5.90.8 up ./backend --path-as-root --ci --service "$RAILWAY_SERVICE" --environment "$RAILWAY_ENVIRONMENT"
+      - name: Check API readiness and browser access
+        run: |
+          curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 3 "$API_URL/health"
+          node scripts/smoke-cloud.cjs "$API_URL" "$FRONTEND_URL"
+      - name: Deploy frontend on Vercel
+        working-directory: frontend
+        run: npx --yes vercel@69.5.0 deploy --prod --yes --token "$VERCEL_TOKEN" --build-env "VITE_API_BASE_URL=$API_URL"
+      - name: Verify Vercel deep link
+        run: curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 "$FRONTEND_URL/dashboard" | grep -q 'id="root"'

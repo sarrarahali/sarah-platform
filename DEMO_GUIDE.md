@@ -12,7 +12,7 @@ La plateforme implémente une architecture découplée et orientée conteneurs c
 ```
 +--------------------------------------------------------------------------+
 |                               FRONTEND                                   |
-|                React 18 + Vite + Material UI (Port 5173)                 |
+|                     React + Vite (port 5173)                            |
 +--------------------------------------------------------------------------+
                                      │  (REST API & EventSource SSE)
                                      ▼
@@ -28,8 +28,8 @@ La plateforme implémente une architecture découplée et orientée conteneurs c
             ▼                                             ▼
 +──────────────────────────+             +─────────────────────────────────+
 |     POSTGRESQL (DB)      |             |          DOCKER HOST            |
-| Conteneur `sarah-db`     |             |  Conteneurs isolés déployés     |
-| Tables: users, apps,     |             |  (Ports dynamiques 4000-6000)   |
+| Service Compose `db`    |             |  Conteneurs applicatifs         |
+| Tables: users, apps,     |             |  Ports locaux attribués par Docker |
 | deployments              |             |  Streaming logs & Docker stats  |
 +──────────────────────────+             +─────────────────────────────────+
 ```
@@ -46,14 +46,15 @@ Assurez-vous que **Docker Desktop** est ouvert et en cours d'exécution, puis la
 
 ### Option B : Sous Linux / macOS
 ```bash
-chmod +x start.sh
-./start.sh
+bash start.sh
 ```
 
 Le script démarre automatiquement :
-1. Le conteneur PostgreSQL `sarah-db`
+1. Le service PostgreSQL `db`, avec un volume persistant et un port lié à `127.0.0.1`
 2. L'API Backend Node.js sur `http://localhost:3000`
 3. L'application Frontend React sur `http://localhost:5173`
+
+Avant le passage, contrôlez `http://127.0.0.1:3000/health` puis lancez `node scripts/smoke-demo.cjs` depuis la racine. Le test déploie l’exemple Express et vérifie notamment ses logs, ses métriques et son redéploiement. Gardez un déploiement prêt à montrer en secours et préchauffez les images avant la séance.
 
 ---
 
@@ -66,8 +67,8 @@ Des applications d'exemple prêtes à être déployées sont disponibles dans le
 
 ### Étape 1 : Inscription et Authentification Sécurisée
 1. Ouvrez `http://localhost:5173`.
-2. Cliquez sur **Register** pour créer un compte (ex: `sarah@test.com` / `password123`).
-3. Vous êtes automatiquement connecté avec un jeton sécurisé **JWT**.
+2. Cliquez sur **S’inscrire** et créez un compte fictif avec un mot de passe unique.
+3. Sur l’écran de connexion, identifiez-vous pour ouvrir une session JWT et accéder au tableau de bord.
 
 ### Étape 2 : Déploiement via Archive ZIP
 1. Dans le Dashboard, sous **Create application** :
@@ -76,12 +77,12 @@ Des applications d'exemple prêtes à être déployées sont disponibles dans le
    * Cliquez sur **Create & deploy**.
 2. Observez le statut passer de `building` à `running`.
 3. Cliquez sur **Details** :
-   * **URL d'accès** : Cliquez sur le lien généré (ex: `http://localhost:4123`) pour voir votre API en direct.
+   * **URL d'accès** : Cliquez sur le lien local généré et ouvrez `/health` pour montrer que votre API répond.
    * **Stack détectée** : Observez le badge `⚡ Backend: Express.js` identifié automatiquement.
 
 ### Étape 3 : Monitoring et Logs en Temps Réel
 1. Sur la page de détails de l'application :
-   * **Logs en temps réel** : Le terminal affiche en direct les sorties de l'application via streaming SSE (`docker logs -f`).
+   * **Logs en temps réel** : Le terminal affiche les sorties du conteneur via SSE (`docker logs -f`).
    * **Métriques système** : Les compteurs CPU et Mémoire se mettent à jour en direct (`docker stats`).
    * **Historique des déploiements** : La liste complète des builds et leur statut.
 
@@ -89,8 +90,8 @@ Des applications d'exemple prêtes à être déployées sont disponibles dans le
 1. Dans la section **Variables d'environnement (.env)** :
    * Ajoutez la clé `CUSTOM_MESSAGE` avec la valeur `Mon Message Personnalisé`.
    * Cliquez sur **+ Ajouter**.
-2. Cliquez sur le bouton **🔄 Redémarrer**.
-3. Rafraîchissez l'URL de votre application : la variable d'environnement a été injectée dans le conteneur Docker !
+2. Sélectionnez de nouveau `samples/sample-02-node.zip` et cliquez sur **Redéployer le ZIP**.
+3. Attendez le succès dans l’historique, puis ouvrez la nouvelle URL pour voir le message. Docker recrée le conteneur pour appliquer ses variables ; un simple redémarrage ne les modifie pas.
 
 ### Étape 5 : Contrôle du Cycle de Vie du Conteneur
 1. Cliquez sur **⏹ Arrêter** : le conteneur Docker passe en état `STOPPED`.
@@ -99,7 +100,16 @@ Des applications d'exemple prêtes à être déployées sont disponibles dans le
 
 ---
 
-## 📊 4. Matrice de Réalisation des Sprints (Méthodologie Scrum)
+## 🎤 4. Pitch et déroulé (5 minutes)
+
+> « NexusDeploy transforme une archive de code en application accessible. La plateforme détecte la stack, construit une image et déploie le conteneur. Depuis le même tableau de bord, je peux diagnostiquer un déploiement avec l’historique, les logs et les métriques. »
+
+1. **45 s — Problème et architecture :** React → Express → PostgreSQL pour l’état ; Docker pour l’exécution.
+2. **2 min — Démo :** déployez Express, montrez le badge de détection, ouvrez `/health`, puis montrez les logs et CPU/RAM.
+3. **1 min — Exploitation :** changez `CUSTOM_MESSAGE`, redéployez et comparez les deux entrées de l’historique.
+4. **1 min — Choix et limites :** PostgreSQL local est gratuit et prévisible pour la démo. Expliquez le volume persistant, l’accès local et les secrets générés. Un service public demanderait une isolation dédiée pour exécuter le code de tiers.
+
+## 📊 5. Matrice de Réalisation des Sprints (Méthodologie Scrum)
 
 | Sprint | Intitulé | Fonctionnalités livrées | Statut |
 | :--- | :--- | :--- | :---: |
@@ -107,7 +117,7 @@ Des applications d'exemple prêtes à être déployées sont disponibles dans le
 | **Sprint 2** | Gestion des applications | CRUD applications, upload ZIP (`multer`), import GitHub (`simple-git`) | ✅ Terminé |
 | **Sprint 3** | Docker Basics | Docker Engine API, conteneurisation isolée, mapping de ports | ✅ Terminé |
 | **Sprint 4** | Automatisation Build | Détection automatique de runtime (`ProjectDetector`), génération Dockerfile | ✅ Terminé |
-| **Sprint 5** | Déploiement automatique | Allocation dynamique de ports (4000-6000), restart policy, cycle de vie (start/stop/restart) | ✅ Terminé |
+| **Sprint 5** | Déploiement automatique | Ports locaux dynamiques, politique de redémarrage, cycle de vie (start/stop/restart) | ✅ Terminé |
 | **Sprint 6** | Monitoring & Observabilité | Logs temps réel en streaming (SSE), métriques CPU / RAM (`docker stats`), historique | ✅ Terminé |
 | **Sprint 7** | Interface Utilisateur | Dashboard React, badges de technologies détectées, éditeur de variables `.env` | ✅ Terminé |
 | **Sprint 8** | Stabilisation & Livrables | Scripts Windows (`start.ps1`) et Linux (`start.sh`), échantillons de démo, documentation | ✅ Terminé |

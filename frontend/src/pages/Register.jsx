@@ -20,7 +20,7 @@ export default function Register() {
       })
       navigate('/login')
     } catch (err) {
-      setError('Email déjà utilisé')
+      setError(err.response?.data?.error || 'Inscription indisponible. Vérifiez que NexusDeploy est démarré.')
     }
     setLoading(false)
   }

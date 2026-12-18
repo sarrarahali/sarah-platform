@@ -29,10 +29,10 @@ pipeline {
             steps {
                 echo '=== Installation des packages Backend et Frontend ==='
                 dir('backend') {
-                    sh 'npm install --include=dev --legacy-peer-deps --no-audit --no-fund'
+                    sh 'npm ci --include=dev --no-audit --no-fund'
                 }
                 dir('frontend') {
-                    sh 'npm install --include=dev --legacy-peer-deps --no-audit --no-fund'
+                    sh 'npm ci --include=dev --no-audit --no-fund'
                 }
             }
         }
@@ -68,11 +68,33 @@ pipeline {
             steps {
                 echo '=== Validation du conteneur en environnement isole ==='
                 sh '''
-                    # Demarrage temporaire pour tester la disponibilite
-                    docker run -d --name smoke-test-backend -p 3001:3000 -e PORT=3000 ${BACKEND_IMAGE} || true
-                    sleep 3
-                    docker logs --tail 20 smoke-test-backend || true
-                    docker rm -f smoke-test-backend || true
+                    set +x
+                    suffix=$(node -p "require('crypto').randomUUID()")
+                    network="nexus-smoke-$suffix"
+                    database="nexus-db-$suffix"
+                    api="nexus-api-$suffix"
+                    cleanup() {
+                        docker rm -fv "$api" "$database" >/dev/null 2>&1 || true
+                        docker network rm "$network" >/dev/null 2>&1 || true
+                    }
+                    trap cleanup EXIT
+                    export DB_PASSWORD=$(node -p "require('crypto').randomBytes(32).toString('hex')")
+                    export JWT_SECRET=$(node -p "require('crypto').randomBytes(32).toString('hex')")
+                    docker network create "$network"
+                    docker run -d --name "$database" --network "$network" -e POSTGRES_USER=nexusdeploy -e POSTGRES_DB=nexusdeploy -e POSTGRES_PASSWORD="$DB_PASSWORD" postgres:15-alpine
+                    for attempt in $(seq 1 30); do
+                        if docker exec "$database" pg_isready -h 127.0.0.1 -U nexusdeploy -d nexusdeploy >/dev/null; then break; fi
+                        sleep 1
+                    done
+                    docker run -d --name "$api" --network "$network" -e DB_HOST="$database" -e DB_PORT=5432 -e DB_PASSWORD -e JWT_SECRET -e DEPLOYMENT_MODE=cloud "$BACKEND_IMAGE"
+                    for attempt in $(seq 1 30); do
+                        if docker exec "$api" node -e "fetch('http://127.0.0.1:3000/health').then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"; then
+                            exit 0
+                        fi
+                        sleep 1
+                    done
+                    docker logs "$api"
+                    exit 1
                 '''
             }
         }
@@ -82,7 +104,7 @@ pipeline {
         success {
             echo '==============================================='
             echo '✅ Pipeline Jenkins terminee avec succes !'
-            echo '   Sarah Platform est prete pour la production.'
+            echo '   Tests, build et disponibilite de l API valides.'
             echo '==============================================='
         }
         failure {

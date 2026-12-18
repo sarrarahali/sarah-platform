@@ -5,27 +5,21 @@
   "main": "index.js",
   "scripts": {
     "start": "node src/app.js",
-    "dev": "nodemon --ignore builds/ --ignore uploads/ src/app.js",
+    "dev": "node --watch src/app.js",
     "test": "node test.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "adm-zip": "^0.5.17",
+    "adm-zip": "^0.6.1",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
-    "dockerode": "^5.0.0",
     "dotenv": "^17.4.0",
     "express": "^5.2.1",
     "js-yaml": "^4.1.0",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.1.1",
-    "pg": "^8.20.0",
-    "simple-git": "^3.36.0",
-    "uuid": "^13.0.0"
-  },
-  "devDependencies": {
-    "nodemon": "^3.1.14"
+    "pg": "^8.20.0"
   }
 }

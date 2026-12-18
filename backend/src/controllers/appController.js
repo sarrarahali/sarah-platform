@@ -1,5 +1,9 @@
 const pool = require('../db')
-const { execSync } = require('child_process')
+const { execFile } = require('node:child_process')
+const { promisify } = require('node:util')
+const { getRuntime, composeEnvironment } = require('../services/composeRuntime')
+const { dockerEnabled } = require('../middleware/dockerRuntime')
+const run = promisify(execFile)
 
 const createApp = async (req, res) => {
   const name = req.body?.name ? String(req.body.name).trim() : ''
@@ -67,15 +71,22 @@ const deleteApp = async (req, res) => {
     if (appResult.rows.length === 0) {
       return res.status(404).json({ error: 'Application introuvable' })
     }
+    if (appResult.rows[0].status === 'building') {
+      return res.status(409).json({ error: 'Attendez la fin du déploiement avant de supprimer l’application.' })
+    }
 
-    // 2. Stop and remove Docker containers
-    try {
-      execSync(`docker rm -f sarah-container-${id}`, { stdio: 'ignore' })
-    } catch (e) {}
-
-    try {
-      execSync(`docker rm -f sarah-db-${id}`, { stdio: 'ignore' })
-    } catch (e) {}
+    if (dockerEnabled()) {
+      const runtime = await getRuntime(req.ownedApp)
+      if (runtime.args) {
+        await run('docker', [...runtime.args, 'down'], { timeout: 60000, env: composeEnvironment(), cwd: runtime.cwd })
+      } else {
+        for (const name of [`sarah-container-${id}`, `sarah-db-${id}`]) {
+          await run('docker', ['rm', '-f', name], { timeout: 15000 }).catch(err => {
+            if (!err.stderr?.includes('No such container')) throw err
+          })
+        }
+      }
+    }
 
     // 3. Delete database records
     await pool.query('DELETE FROM deployments WHERE app_id = $1', [id])
@@ -88,90 +99,24 @@ const deleteApp = async (req, res) => {
   }
 }
 
-const stopApp = async (req, res) => {
-  const { id } = req.params
-  const userId = req.user.id
+const lifecycle = (action, status, message) => async (req, res) => {
+  const app = req.ownedApp
+  if (app.status === 'building') return res.status(409).json({ error: 'Un déploiement est en cours.' })
   try {
-    const check = await pool.query(
-      'SELECT * FROM apps WHERE id = $1 AND user_id = $2',
-      [id, userId]
-    )
-    if (check.rows.length === 0) {
-      return res.status(404).json({ error: 'Application introuvable' })
-    }
-
-    const containerName = `sarah-container-${id}`
-    try {
-      execSync(`docker stop ${containerName}`, { stdio: 'ignore' })
-    } catch (e) {
-      console.warn(`[STOP] Warning: ${e.message}`)
-    }
-
-    await pool.query('UPDATE apps SET status = $1 WHERE id = $2', ['stopped', id])
-    res.json({ message: 'Application arrêtée', status: 'stopped' })
+    const runtime = await getRuntime(app)
+    const args = runtime.args ? [...runtime.args, action] : [action, runtime.container]
+    await run('docker', args, { timeout: 60000, env: runtime.args ? composeEnvironment() : process.env, cwd: runtime.cwd })
+    await pool.query('UPDATE apps SET status = $1 WHERE id = $2', [status, app.id])
+    res.json({ message, status })
   } catch (err) {
-    console.error('[STOP APP ERROR]', err.message)
-    res.status(500).json({ error: 'Erreur lors de l arrêt de l application' })
+    console.error('[DOCKER]', err.message)
+    res.status(409).json({ error: 'Action Docker impossible. Vérifiez le moteur Docker ou redéployez l’application.' })
   }
 }
 
-const startApp = async (req, res) => {
-  const { id } = req.params
-  const userId = req.user.id
-  try {
-    const check = await pool.query(
-      'SELECT * FROM apps WHERE id = $1 AND user_id = $2',
-      [id, userId]
-    )
-    if (check.rows.length === 0) {
-      return res.status(404).json({ error: 'Application introuvable' })
-    }
-
-    const containerName = `sarah-container-${id}`
-    try {
-      execSync(`docker start ${containerName}`, { stdio: 'ignore' })
-    } catch (e) {
-      return res.status(400).json({
-        error: 'Impossible de redémarrer le conteneur. Il a peut-être été supprimé ou doit être redéployé.'
-      })
-    }
-
-    await pool.query('UPDATE apps SET status = $1 WHERE id = $2', ['running', id])
-    res.json({ message: 'Application démarrée', status: 'running' })
-  } catch (err) {
-    console.error('[START APP ERROR]', err.message)
-    res.status(500).json({ error: 'Erreur lors du démarrage' })
-  }
-}
-
-const restartApp = async (req, res) => {
-  const { id } = req.params
-  const userId = req.user.id
-  try {
-    const check = await pool.query(
-      'SELECT * FROM apps WHERE id = $1 AND user_id = $2',
-      [id, userId]
-    )
-    if (check.rows.length === 0) {
-      return res.status(404).json({ error: 'Application introuvable' })
-    }
-
-    const containerName = `sarah-container-${id}`
-    try {
-      execSync(`docker restart ${containerName}`, { stdio: 'ignore' })
-    } catch (e) {
-      return res.status(400).json({
-        error: 'Impossible de redémarrer le conteneur. Relancez un déploiement.'
-      })
-    }
-
-    await pool.query('UPDATE apps SET status = $1 WHERE id = $2', ['running', id])
-    res.json({ message: 'Application redémarrée', status: 'running' })
-  } catch (err) {
-    console.error('[RESTART APP ERROR]', err.message)
-    res.status(500).json({ error: 'Erreur lors du redémarrage' })
-  }
-}
+const stopApp = lifecycle('stop', 'stopped', 'Application arrêtée')
+const startApp = lifecycle('start', 'running', 'Application démarrée')
+const restartApp = lifecycle('restart', 'running', 'Application redémarrée')
 
 const getAppEnv = async (req, res) => {
   const { id } = req.params

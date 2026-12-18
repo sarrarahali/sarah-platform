@@ -1,18 +1,22 @@
 const { Pool } = require('pg')
-require('dotenv').config()
+const path = require('node:path')
+require('dotenv').config({ path: path.join(__dirname, '../.env'), quiet: true })
 
-const pool = new Pool({
-  user: process.env.DB_USER || 'postgres',
-  host: process.env.DB_HOST || 'localhost',
-  database: process.env.DB_NAME || 'sarah_platform',
-  password: process.env.DB_PASSWORD || 'postgres',
-  port: process.env.DB_PORT || 5432,
-})
+const connection = process.env.DATABASE_URL
+  ? { connectionString: process.env.DATABASE_URL }
+  : {
+      user: process.env.DB_USER || 'nexusdeploy',
+      host: process.env.DB_HOST || '127.0.0.1',
+      database: process.env.DB_NAME || 'nexusdeploy',
+      password: process.env.DB_PASSWORD,
+      port: process.env.DB_PORT || 54329,
+    }
+const pool = new Pool({ ...connection, connectionTimeoutMillis: 5000 })
+pool.on('error', (err) => console.error('[DB] Connexion inactive perdue :', err.code || err.name))
 
 // Auto-ensure required tables and columns exist
-const initDb = async () => {
-  try {
-    await pool.query(`
+pool.initDb = async () => {
+  await pool.query(`
       CREATE TABLE IF NOT EXISTS users (
         id SERIAL PRIMARY KEY,
         email VARCHAR(255) UNIQUE NOT NULL,
@@ -52,26 +56,19 @@ const initDb = async () => {
 
       ALTER TABLE apps ADD COLUMN IF NOT EXISTS env_vars JSONB DEFAULT '{}'::jsonb;
       ALTER TABLE apps ADD COLUMN IF NOT EXISTS structure JSONB;
+      ALTER TABLE apps ADD COLUMN IF NOT EXISTS git_repo VARCHAR(500);
+      ALTER TABLE apps ADD COLUMN IF NOT EXISTS last_build_id UUID;
+      ALTER TABLE apps ADD COLUMN IF NOT EXISTS deployment_config JSONB DEFAULT '{}'::jsonb;
+      ALTER TABLE apps ADD COLUMN IF NOT EXISTS health_status VARCHAR(50) DEFAULT 'unknown';
       ALTER TABLE apps DROP CONSTRAINT IF EXISTS apps_name_key;
+
+      ALTER TABLE deployments ADD COLUMN IF NOT EXISTS build_id UUID;
+      ALTER TABLE deployments ADD COLUMN IF NOT EXISTS build_type VARCHAR(50) DEFAULT 'zip';
+      ALTER TABLE deployments ADD COLUMN IF NOT EXISTS source TEXT;
+      ALTER TABLE deployments ADD COLUMN IF NOT EXISTS metadata JSONB;
+      ALTER TABLE deployments ADD COLUMN IF NOT EXISTS error TEXT;
+      ALTER TABLE deployments ADD COLUMN IF NOT EXISTS logs TEXT;
     `)
-
-    // Ensure default user exists when database is empty
-    const countRes = await pool.query('SELECT COUNT(*) FROM users')
-    if (parseInt(countRes.rows[0].count, 10) === 0) {
-      const bcrypt = require('bcryptjs')
-      const hashed = await bcrypt.hash('admin123', 10)
-      await pool.query(
-        'INSERT INTO users (email, password) VALUES ($1, $2) ON CONFLICT (email) DO NOTHING',
-        ['sarrarahali816@gmail.com', hashed]
-      )
-      console.log('[DB] Compte par défaut initialisé : sarrarahali816@gmail.com')
-    }
-
-    console.log('[DB] Schéma PostgreSQL initialisé avec succès.')
-  } catch (e) {
-    console.warn('[DB] Init Warning:', e.message)
-  }
 }
-initDb()
 
 module.exports = pool

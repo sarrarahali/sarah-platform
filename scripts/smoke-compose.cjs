@@ -1,0 +1,74 @@
+const assert = require('node:assert/strict')
+const { randomUUID } = require('node:crypto')
+const { setTimeout: delay } = require('node:timers/promises')
+const AdmZip = require('../backend/node_modules/adm-zip')
+
+const api = process.env.SMOKE_API || 'http://127.0.0.1:3000'
+
+async function request(path, status, options) {
+  const response = await fetch(`${api}${path}`, { ...options, signal: AbortSignal.timeout(12000) })
+  assert.equal(response.status, status, `${path}: ${response.status}`)
+  return response.json()
+}
+
+async function main() {
+  const credentials = {
+    headers: { 'Content-Type': 'application/json' }, method: 'POST',
+    body: JSON.stringify({ email: `compose-${randomUUID()}@example.test`, password: randomUUID() }),
+  }
+  await request('/api/auth/register', 201, credentials)
+  const { token } = await request('/api/auth/login', 200, credentials)
+  const headers = { Authorization: `Bearer ${token}` }
+  const { app } = await request('/api/apps', 201, { method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Compose smoke test' }) })
+  const route = `/api/apps/${app.id}`
+
+  const zip = new AdmZip()
+  // Database first, like the DevopsAcademy stack. nginx serves the browser URL.
+  zip.addFile('.env', Buffer.from(`SAMPLE_DB_PASSWORD=${randomUUID()}\n`))
+  zip.addFile('compose.yaml', Buffer.from(`services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_PASSWORD: \${SAMPLE_DB_PASSWORD:?Set SAMPLE_DB_PASSWORD in the sample dotenv file}
+    ports: ["127.0.0.1::5432"]
+  frontend:
+    image: nginx:alpine
+    ports: ["127.0.0.1::80"]
+`))
+  const form = new FormData()
+  form.append('file', new Blob([zip.toBuffer()], { type: 'application/zip' }), 'compose.zip')
+  try {
+    const { deploymentId } = await request(`${route}/upload`, 202, { method: 'POST', headers, body: form })
+    let deployment
+    for (let tries = 0; tries < 120; tries++) {
+      const { deployments } = await request(`/api/deployments/${app.id}/history`, 200, { headers })
+      deployment = deployments.find(item => item.id === deploymentId)
+      if (deployment?.status !== 'building') break
+      await delay(1000)
+    }
+    assert.equal(deployment?.status, 'success', deployment?.logs)
+    const { app: running } = await request(route, 200, { headers })
+    const site = await fetch(running.url, { signal: AbortSignal.timeout(10000) })
+    assert.equal(site.status, 200)
+    assert.match(await site.text(), /Welcome to nginx/)
+    const stats = await request(`/api/monitor/${app.id}/stats`, 200, { headers })
+    assert.match(stats.cpu, /%$/)
+    const logs = await fetch(`${api}/api/monitor/${app.id}/logs`, { headers, signal: AbortSignal.timeout(6000) })
+    assert.equal(logs.status, 200)
+    const reader = logs.body.getReader()
+    try {
+      const { value } = await reader.read()
+      assert.match(new TextDecoder().decode(value), /nginx/i)
+    } finally {
+      await reader.cancel()
+    }
+    assert.equal((await request(`${route}/stop`, 200, { method: 'POST', headers })).status, 'stopped')
+    assert.equal((await request(`${route}/start`, 200, { method: 'POST', headers })).status, 'running')
+  } finally {
+    await request(route, 200, { method: 'DELETE', headers })
+  }
+  console.log('Compose: frontend HTTP, logs SSE, metrics, stop/start and cleanup verified.')
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1 })

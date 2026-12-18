@@ -1,8 +1,10 @@
 import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import { useDockerCapability } from '../context/CapabilitiesContext'
 
 export default function Navbar() {
   const { token, logout } = useAuth()
+  const docker = useDockerCapability()
 
   let userEmail = ''
   if (token) {
@@ -50,7 +52,7 @@ export default function Navbar() {
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
         {token ? (
           <>
-            <a
+            {docker === true && <a
               href={`http://${window.location.hostname}:3001`}
               target="_blank"
               rel="noopener noreferrer"
@@ -69,7 +71,7 @@ export default function Navbar() {
               }}
             >
               📊 Grafana
-            </a>
+            </a>}
             <div style={{ width: '0.5px', height: '14px', background: '#e5e7eb' }} />
             {userEmail && (
               <>

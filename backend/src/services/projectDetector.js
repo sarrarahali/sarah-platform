@@ -147,8 +147,8 @@ class ProjectDetector {
   detectBackend(contents) {
     const backendDirs = ['server', 'backend', 'api', 'src']
     
-    for (const dir of backendDirs) {
-      if (contents.includes(dir)) {
+    for (const dir of [...backendDirs, '.']) {
+      if (dir === '.' || contents.includes(dir)) {
         const backendPath = path.join(this.projectPath, dir)
         const pkgPath = path.join(backendPath, 'package.json')
         
@@ -162,7 +162,7 @@ class ProjectDetector {
                 type: 'express',
                 path: dir,
                 framework: 'Express.js',
-                port: 5000,
+                port: 3000,
                 mainFile: pkg.main || 'index.js'
               }
             } else if (deps.fastify) {
@@ -189,7 +189,7 @@ class ProjectDetector {
                 port: 3000,
                 mainFile: pkg.main || 'dist/main.js'
               }
-            } else {
+            } else if (dir !== '.' || (!this.structure.frontend && (pkg.scripts?.start || pkg.main || contents.some(file => ['server.js', 'app.js', 'index.js'].includes(file))))) {
               this.structure.backend = {
                 type: 'nodejs',
                 path: dir,
@@ -198,7 +198,7 @@ class ProjectDetector {
                 mainFile: pkg.main || 'index.js'
               }
             }
-            return
+            if (this.structure.backend) return
           } catch (e) {
             console.error(`Error parsing ${dir}/package.json:`, e.message)
           }
@@ -207,8 +207,8 @@ class ProjectDetector {
     }
     
     // Check for Python backend
-    for (const dir of backendDirs) {
-      if (contents.includes(dir)) {
+    for (const dir of [...backendDirs, '.']) {
+      if (dir === '.' || contents.includes(dir)) {
         const backendPath = path.join(this.projectPath, dir)
         const reqPath = path.join(backendPath, 'requirements.txt')
         const setupPath = path.join(backendPath, 'setup.py')

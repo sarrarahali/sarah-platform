@@ -1,8 +1,28 @@
-const { execSync } = require('child_process')
+const { spawn, execFile } = require('node:child_process')
+const { promisify } = require('node:util')
+const run = promisify(execFile)
 const path = require('path')
 const fs = require('fs')
 const crypto = require('crypto')
 const AdmZip = require('adm-zip')
+const { composeFiles, composeArgs, composeEnvironment, findHttpService } = require('./composeRuntime')
+
+function runBuild(command, args, cwd, env = process.env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd, env, stdio: 'inherit' })
+    const timer = setTimeout(() => {
+      child.kill()
+      reject(new Error('Le délai maximal de construction Docker est dépassé.'))
+    }, 8 * 60 * 1000)
+    child.once('error', () => clearTimeout(timer))
+    child.once('error', reject)
+    child.once('close', (code) => {
+      clearTimeout(timer)
+      if (code === 0) resolve()
+      else reject(new Error(`${command} ${args[0]} failed (code ${code})`))
+    })
+  })
+}
 
 const buildApp = async (sourcePath, appName, isDir = false) => {
   const buildId = crypto.randomUUID()
@@ -35,28 +55,17 @@ const buildApp = async (sourcePath, appName, isDir = false) => {
   let exposePort = 3000
 
   // ─── 1. Docker Compose ───────────────────────────────────────────────────
-  const composeFile = files.find(f => f === 'docker-compose.yml' || f === 'docker-compose.yaml')
+  const composeFile = composeFiles.find(file => files.includes(file))
   if (composeFile) {
     console.log(`[BUILD] Docker Compose detected: ${composeFile}`)
 
-    try {
-      const composeContent = fs.readFileSync(path.join(buildDir, composeFile), 'utf8')
-      const portMatch = composeContent.match(/["']?(\d+)["']?:\d+/)
-      if (portMatch) {
-        exposePort = parseInt(portMatch[1])
-        console.log(`[BUILD] Port detected from docker-compose: ${exposePort}`)
-      }
-    } catch (e) {}
-
-    execSync(`docker-compose build`, { stdio: 'inherit', cwd: buildDir })
-    execSync(`docker-compose up -d`, {
-      stdio: 'inherit',
-      cwd: buildDir,
-      env: { ...process.env, COMPOSE_PROJECT_NAME: `sarah-${appName}` }
-    })
+    const file = path.join(buildDir, composeFile)
+    const project = `sarah-${appName}`
+    await runBuild('docker', [...composeArgs(project, file), 'up', '-d', '--build', '--wait', '--wait-timeout', '90', '--remove-orphans'], buildDir, composeEnvironment())
+    const service = await findHttpService(project)
 
     console.log(`[BUILD] Docker Compose started successfully`)
-    return { imageName: `compose-${appName}`, buildDir, buildId, exposePort, projectType: 'compose', isCompose: true }
+    return { imageName: `compose-${appName}`, buildDir, buildId, exposePort: service.port, compose: file, service: service.service, isCompose: true }
   }
 
   // ─── 2. Existing Dockerfile ───────────────────────────────────────────────
@@ -71,7 +80,7 @@ const buildApp = async (sourcePath, appName, isDir = false) => {
       }
     } catch (e) {}
 
-    execSync(`docker build -t ${imageName} ${buildDir}`, { stdio: 'inherit' })
+    await runBuild('docker', ['build', '-t', imageName, '.'], buildDir)
     console.log(`[BUILD] Docker build successful: ${imageName}`)
     return { imageName, buildDir, buildId, exposePort, projectType: 'docker' }
   }
@@ -79,14 +88,11 @@ const buildApp = async (sourcePath, appName, isDir = false) => {
   // ─── 3. Nixpacks ─────────────────────────────────────────────────────────
   try {
     console.log(`[BUILD] Attempting Nixpacks build...`)
-    execSync(
-      `nixpacks build ${buildDir} --name ${imageName} --no-cache`,
-      { stdio: 'inherit', env: { ...process.env, DOCKER_BUILDKIT: '0' } }
-    )
+    await runBuild('nixpacks', ['build', '.', '--name', imageName, '--no-cache'], buildDir, { ...process.env, DOCKER_BUILDKIT: '0' })
     console.log(`[BUILD] Nixpacks build successful: ${imageName}`)
 
     try {
-      const plan = execSync(`nixpacks plan ${buildDir}`, { encoding: 'utf8' })
+      const { stdout: plan } = await run('nixpacks', ['plan', '.'], { cwd: buildDir })
       const portMatch = plan.match(/"port":\s*"?(\d+)"?/)
       if (portMatch) {
         exposePort = parseInt(portMatch[1])
@@ -124,14 +130,14 @@ const buildApp = async (sourcePath, appName, isDir = false) => {
       backendMain = pkg.main || 'index.js'
     }
 
-    dockerfile = `FROM node:18-alpine AS frontend-builder
+    dockerfile = `FROM node:22-alpine AS frontend-builder
 WORKDIR /frontend
 COPY frontend/package*.json ./
 RUN npm install --legacy-peer-deps
 COPY frontend/ .
 RUN npm run build
 
-FROM node:18-alpine
+FROM node:22-alpine
 WORKDIR /app
 COPY backend/package*.json ./
 RUN npm install --production --legacy-peer-deps
@@ -142,7 +148,7 @@ CMD ["node", "${backendMain}"]
 `
     exposePort = 3000
 
-  } else if (files.includes('index.html')) {
+  } else if (files.includes('index.html') && !files.includes('package.json')) {
     console.log(`[BUILD] Static HTML project detected`)
     dockerfile = `FROM nginx:alpine
 COPY . /usr/share/nginx/html
@@ -157,7 +163,7 @@ CMD ["nginx", "-g", "daemon off;"]
     const mainFile = pkg.main || 'index.js'
 
     if (deps['next']) {
-      dockerfile = `FROM node:18-alpine
+      dockerfile = `FROM node:22-alpine
 WORKDIR /app
 COPY package*.json ./
 RUN npm install --legacy-peer-deps
@@ -168,7 +174,7 @@ CMD ["npm", "start"]
 `
     } else if (deps['vite'] || deps['react-scripts']) {
       const dist = deps['react-scripts'] ? 'build' : 'dist'
-      dockerfile = `FROM node:18-alpine AS builder
+      dockerfile = `FROM node:22-alpine AS builder
 WORKDIR /app
 COPY package*.json ./
 RUN npm install --legacy-peer-deps
@@ -185,7 +191,7 @@ CMD ["nginx", "-g", "daemon off;"]
       const startCmd = pkg.scripts?.start
         ? '["npm", "start"]'
         : `["node", "${fs.existsSync(path.join(buildDir, mainFile)) ? mainFile : (fs.existsSync(path.join(buildDir, 'server.js')) ? 'server.js' : (fs.existsSync(path.join(buildDir, 'app.js')) ? 'app.js' : mainFile))}"]`
-      dockerfile = `FROM node:18-alpine
+      dockerfile = `FROM node:22-alpine
 WORKDIR /app
 COPY package*.json ./
 RUN npm install --production --legacy-peer-deps
@@ -243,7 +249,7 @@ CMD ["nginx", "-g", "daemon off;"]
   }
 
   fs.writeFileSync(path.join(buildDir, 'Dockerfile'), dockerfile)
-  execSync(`docker build -t ${imageName} ${buildDir}`, { stdio: 'inherit' })
+  await runBuild('docker', ['build', '-t', imageName, '.'], buildDir)
   console.log(`[BUILD] Docker build successful: ${imageName}`)
 
   return { imageName, buildDir, buildId, exposePort, projectType: 'docker-generated' }

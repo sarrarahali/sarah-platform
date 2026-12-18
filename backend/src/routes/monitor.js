@@ -1,7 +1,12 @@
 const express = require('express')
 const router = express.Router()
-const { spawn } = require('child_process')
+const { spawn, execFile } = require('child_process')
+const { promisify } = require('node:util')
+const run = promisify(execFile)
 const protect = require('../middleware/authMiddleware')
+const ownApp = require('../middleware/ownApp')
+const { requireDocker } = require('../middleware/dockerRuntime')
+const { getRuntime } = require('../services/composeRuntime')
 
 // Recent alerts cache
 const receivedAlerts = []
@@ -42,39 +47,43 @@ router.get('/alerts', (req, res) => {
 })
 
 // Protected container logs and stats
-router.get('/:id/logs', protect, (req, res) => {
-  const containerName = `sarah-container-${req.params.id}`
+router.get('/:id/logs', protect, requireDocker, ownApp, async (req, res) => {
+  const { container: containerName } = await getRuntime(req.ownedApp)
+  if (!containerName) return res.sendStatus(204)
+  try {
+    await run('docker', ['inspect', '--type', 'container', containerName], { timeout: 5000 })
+  } catch {
+    return res.sendStatus(204)
+  }
 
   res.setHeader('Content-Type', 'text/event-stream')
   res.setHeader('Cache-Control', 'no-cache')
   res.setHeader('Connection', 'keep-alive')
 
+  res.flushHeaders()
   const logs = spawn('docker', ['logs', '-f', '--tail', '50', containerName])
 
-  logs.stdout.on('data', (data) => {
-    res.write(`data: ${data.toString()}\n\n`)
-  })
+  const send = (data) => {
+    const lines = data.toString().trimEnd().split(/\r?\n/)
+    res.write(lines.map(line => `data: ${line}\n`).join('') + '\n')
+  }
+  logs.stdout.on('data', send)
+  logs.stderr.on('data', send)
+  logs.on('error', () => res.end('data: Docker est indisponible.\n\n'))
+  logs.on('close', () => res.end())
 
-  logs.stderr.on('data', (data) => {
-    res.write(`data: ${data.toString()}\n\n`)
-  })
-
-  req.on('close', () => {
+  res.on('close', () => {
     logs.kill()
   })
 })
 
-router.get('/:id/stats', protect, (req, res) => {
-  const containerName = `sarah-container-${req.params.id}`
-  const { execSync } = require('child_process')
-
+router.get('/:id/stats', protect, requireDocker, ownApp, async (req, res) => {
   try {
-    const stats = execSync(
-      `docker stats ${containerName} --no-stream --format "{{.CPUPerc}} {{.MemUsage}}"`
-    ).toString().trim()
-
-    const [cpu, mem] = stats.split(' ')
-    res.json({ cpu, memory: mem })
+    const { container: containerName } = await getRuntime(req.ownedApp)
+    if (!containerName) return res.status(404).json({ error: 'Conteneur indisponible' })
+    const { stdout } = await run('docker', ['stats', '--no-stream', '--format', '{{json .}}', containerName], { timeout: 8000 })
+    const stats = JSON.parse(stdout)
+    res.json({ cpu: stats.CPUPerc, memory: stats.MemUsage })
   } catch (err) {
     res.status(500).json({ error: 'Conteneur non trouvé' })
   }

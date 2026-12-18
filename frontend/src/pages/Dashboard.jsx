@@ -3,8 +3,10 @@ import axios from 'axios'
 import { useAuth } from '../context/AuthContext'
 import { useNavigate, Link } from 'react-router-dom'
 import { API_BASE_URL } from '../config'
+import { useDockerCapability } from '../context/CapabilitiesContext'
 
 export default function Dashboard() {
+  const docker = useDockerCapability()
   const [apps, setApps] = useState([])
   const [name, setName] = useState('')
   const [file, setFile] = useState(null)
@@ -17,11 +19,6 @@ export default function Dashboard() {
   const [apiOffline, setApiOffline] = useState(false)
   const { token, logout } = useAuth()
   const navigate = useNavigate()
-
-  const formatPublicUrl = (url) => {
-    if (!url) return ''
-    return url.replace('localhost', window.location.hostname).replace('127.0.0.1', window.location.hostname)
-  }
 
   const fetchApps = async () => {
     try {
@@ -99,7 +96,7 @@ export default function Dashboard() {
         navigate('/login')
       } else if (!err.response) {
         setApiOffline(true)
-        setZipError("Impossible de contacter l'API Backend (port 3000). Vérifiez que le serveur tourne et que le port 3000 est ouvert sur AWS.")
+        setZipError("Impossible de contacter l’API. Vérifiez que NexusDeploy est démarré.")
       } else {
         setZipError(err.response?.data?.error || "Erreur lors de la création ou de l'envoi de l'archive ZIP.")
       }
@@ -142,7 +139,7 @@ export default function Dashboard() {
         navigate('/login')
       } else if (!err.response) {
         setApiOffline(true)
-        setGitError("Impossible de contacter l'API Backend (port 3000). Vérifiez que le serveur backend est démarré et que le port 3000 est ouvert dans AWS.")
+        setGitError("Impossible de contacter l’API. Vérifiez que NexusDeploy est démarré.")
       } else {
         setGitError(err.response?.data?.error || "Erreur : vérifiez que le dépôt GitHub existe et qu'il est bien public.")
       }
@@ -211,7 +208,7 @@ export default function Dashboard() {
             fontSize: '12.5px',
             lineHeight: '1.5'
           }}>
-            <strong>⚠️ Serveur Backend (port 3000) injoignable :</strong> Votre interface web est ouverte, mais elle n'arrive pas à joindre l'API sur le port <code>3000</code>. Vérifiez sur votre serveur AWS EC2 que le backend tourne et que le port <strong>3000</strong> est ouvert dans le <em>Security Group</em>.
+            <strong>API injoignable :</strong> Vérifiez le terminal du backend et l’état de PostgreSQL sur <code>http://localhost:3000/health</code>.
           </div>
         )}
 
@@ -232,13 +229,13 @@ export default function Dashboard() {
           ))}
         </div>
 
-        {/* Section Déploiement */}
-        <div style={{
+        {docker === false && <p role="status">Mode cloud : l’API et PostgreSQL sont hébergés sur Railway. Les déploiements ZIP/Git et leurs conteneurs nécessitent un moteur Docker dédié.</p>}
+        {docker !== null && <div style={{
           background: '#fff', border: '0.5px solid #e5e7eb',
           borderRadius: '12px', padding: '16px', marginBottom: '20px'
         }}>
           <div style={{ fontSize: '12px', fontWeight: '500', color: '#555', marginBottom: '10px' }}>
-            Déployer via ZIP
+            {docker ? 'Déployer via ZIP' : 'Enregistrer une application'}
           </div>
           {zipError && (
             <div style={{
@@ -262,7 +259,7 @@ export default function Dashboard() {
               }}
               required
             />
-            <label style={{
+            {docker && <label style={{
               height: '34px', display: 'flex', alignItems: 'center',
               padding: '0 12px', border: '0.5px solid #e5e7eb',
               borderRadius: '7px', cursor: 'pointer', fontSize: '12px',
@@ -271,17 +268,17 @@ export default function Dashboard() {
             }}>
               {file ? file.name : 'Choisir un fichier ZIP'}
               <input type="file" accept=".zip" onChange={e => setFile(e.target.files[0])} style={{ display: 'none' }} />
-            </label>
+            </label>}
             <button type="submit" style={{
               height: '34px', background: loading ? '#5b21b6' : '#7c3aed',
               color: '#fff', border: 'none', borderRadius: '7px',
               padding: '0 16px', fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap'
             }}>
-              {loading ? 'Déploiement...' : 'Déployer'}
+              {loading ? 'Enregistrement...' : docker ? 'Déployer' : 'Créer'}
             </button>
           </form>
 
-          <div style={{ fontSize: '12px', fontWeight: '500', color: '#555', marginBottom: '10px' }}>
+          {docker && <><div style={{ fontSize: '12px', fontWeight: '500', color: '#555', marginBottom: '10px' }}>
             Déployer depuis GitHub
           </div>
           {gitError && (
@@ -325,8 +322,8 @@ export default function Dashboard() {
             }}>
               {gitLoading ? 'Clonage...' : 'Cloner et déployer'}
             </button>
-          </form>
-        </div>
+          </form></>}
+        </div>}
 
         {/* Liste des applications */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
@@ -346,7 +343,7 @@ export default function Dashboard() {
         )}
 
         {apps.map(app => {
-          const publicUrl = formatPublicUrl(app.url)
+          const publicUrl = app.status === 'running' ? app.url : null
           return (
             <div key={app.id} style={{
               background: '#fff',

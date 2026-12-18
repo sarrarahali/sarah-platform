@@ -2,7 +2,7 @@ const bcrypt = require('bcryptjs')
 const jwt = require('jsonwebtoken')
 const pool = require('../db')
 
-const JWT_SECRET = process.env.JWT_SECRET || 'super_secret_jwt_key_sarah_platform_2026'
+const { getJwtSecret } = require('../jwtSecret')
 
 const register = async (req, res) => {
   const email = req.body?.email ? String(req.body.email).trim().toLowerCase() : ''
@@ -18,7 +18,8 @@ const register = async (req, res) => {
     )
     res.status(201).json({ user: result.rows[0] })
   } catch (err) {
-    res.status(400).json({ error: 'Email déjà utilisé' })
+    if (err.code === '23505') return res.status(400).json({ error: 'Email déjà utilisé' })
+    res.status(500).json({ error: 'Inscription indisponible' })
   }
 }
 
@@ -33,7 +34,7 @@ const login = async (req, res) => {
     const valid = await bcrypt.compare(password, user.password)
     if (!valid) return res.status(401).json({ error: 'Mot de passe incorrect' })
 
-    const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' })
+    const token = jwt.sign({ id: user.id, email: user.email }, getJwtSecret(), { expiresIn: '7d', algorithm: 'HS256' })
     res.json({ token })
   } catch (err) {
     res.status(500).json({ error: 'Erreur serveur' })

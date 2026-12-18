@@ -31,7 +31,7 @@ La pipeline déclarative contient 6 étapes clés :
        ▼
 [ 2. Installation Deps ]   ──> npm install (Backend + Frontend)
        │
-       ▼
+        ▼
 [ 3. Tests Automatisés ]   ──> npm test (Suite de validation Backend)
        │
        ▼
@@ -56,6 +56,7 @@ docker compose -f docker-compose.jenkins.yml up -d
 ```
 
 * **Interface Web Jenkins :** [http://localhost:8088](http://localhost:8088)
+* **Agent Linux :** le `Jenkinsfile` requiert Node.js 22.12+, npm, Git et le client Docker. L’image Jenkins standard ne fournit pas ces outils à elle seule.
 * Le socket Docker (`/var/run/docker.sock`) est automatiquement partagé avec Jenkins pour lui permettre d'exécuter des builds Docker.
 
 ---
@@ -63,7 +64,7 @@ docker compose -f docker-compose.jenkins.yml up -d
 ## 📋 4. Configurer le Job dans Jenkins
 
 1. Ouvrez [http://localhost:8088](http://localhost:8088).
-2. Entrez le mot de passe initial administrateur généré : `36951347b97e4f97a33784600c6102e9` (ou obtenu via `docker exec sarah-jenkins cat /var/jenkins_home/secrets/initialAdminPassword`).
+2. Récupérez le mot de passe initial généré via `docker exec sarah-jenkins cat /var/jenkins_home/secrets/initialAdminPassword`.
 3. Cliquez sur **Install suggested plugins**.
 4. Cliquez sur **Nouveau Item** > Donnez le nom `sarah-platform-pipeline` > Sélectionnez **Pipeline** > Cliquez sur **OK**.
 3. Dans la section **Pipeline** tout en bas :

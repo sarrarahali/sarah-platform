@@ -1,4 +1,6 @@
-const simpleGit = require('simple-git')
+const { execFile } = require('node:child_process')
+const { promisify } = require('node:util')
+const run = promisify(execFile)
 const path = require('path')
 const fs = require('fs')
 const crypto = require('crypto')
@@ -10,13 +12,11 @@ const cloneRepo = async (repoUrl) => {
   console.log(`[GIT] Clonage de ${repoUrl}`)
   fs.mkdirSync(cloneDir, { recursive: true })
 
-  const git = simpleGit({
-    config: ['credential.helper='],
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
-  })
-
   try {
-    await git.clone(repoUrl, cloneDir)
+    await run('git', ['-c', 'credential.helper=', 'clone', '--depth=1', '--', repoUrl, cloneDir], {
+      timeout: 120000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    })
   } catch (err) {
     // Nettoyer le dossier
     fs.rmSync(cloneDir, { recursive: true, force: true })

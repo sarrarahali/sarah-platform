@@ -1,9 +1,11 @@
 const multer = require('multer')
 const path = require('path')
+const fs = require('node:fs')
+const uploadDir = path.resolve(__dirname, '../../uploads')
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    cb(null, 'uploads/')
+    fs.mkdir(uploadDir, { recursive: true }, (err) => cb(err, uploadDir))
   },
   filename: (req, file, cb) => {
     const unique = Date.now() + '-' + Math.round(Math.random() * 1e9)
@@ -16,10 +18,10 @@ const fileFilter = (req, file, cb) => {
       file.originalname.endsWith('.zip')) {
     cb(null, true)
   } else {
-    cb(new Error('Seulement les fichiers ZIP sont acceptés'), false)
+    cb(Object.assign(new Error('Seulement les fichiers ZIP sont acceptés'), { status: 400 }), false)
   }
 }
 
-const upload = multer({ storage, fileFilter })
+const upload = multer({ storage, fileFilter, limits: { fileSize: 25 * 1024 * 1024 } })
 
 module.exports = upload

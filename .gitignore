@@ -1,4 +1,7 @@
 node_modules/
+dist/
+.vercel/
+api.log
 builds/
 uploads/
 .env

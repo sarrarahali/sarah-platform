@@ -12,7 +12,13 @@ const {
   updateAppEnv
 } = require('../controllers/appController')
 const protect = require('../middleware/authMiddleware')
+const ownApp = require('../middleware/ownApp')
+const { requireDocker } = require('../middleware/dockerRuntime')
 const upload = require('../middleware/upload')
+const { unlink } = require('node:fs/promises')
+const { execFile } = require('node:child_process')
+const { promisify } = require('node:util')
+const run = promisify(execFile)
 const { buildApp } = require('../services/builder')
 const { deployApp } = require('../services/deployer')
 const { cloneRepo } = require('../services/gitCloner')
@@ -24,10 +30,10 @@ router.use(protect)
 router.post('/', createApp)
 router.get('/', getApps)
 router.get('/:id', getAppById)
-router.delete('/:id', deleteApp)
-router.post('/:id/stop', stopApp)
-router.post('/:id/start', startApp)
-router.post('/:id/restart', restartApp)
+router.delete('/:id', ownApp, deleteApp)
+router.post('/:id/stop', requireDocker, ownApp, stopApp)
+router.post('/:id/start', requireDocker, ownApp, startApp)
+router.post('/:id/restart', requireDocker, ownApp, restartApp)
 router.get('/:id/env', getAppEnv)
 router.post('/:id/env', updateAppEnv)
 
@@ -45,6 +51,10 @@ router.get('/:id/structure', async (req, res) => {
 
 const getFriendlyError = (rawError) => {
   if (!rawError) return 'Erreur inconnue lors du deploiement.'
+  if (rawError.startsWith('Aucun service HTTP') || rawError.startsWith('Le délai maximal')) return rawError
+  if (rawError.startsWith('docker compose failed')) {
+    return 'Docker Compose n’a pas démarré le projet. Vérifiez les variables requises dans son .env, les ports publiés et les logs du terminal NexusDeploy.'
+  }
   if (rawError.includes('Type error') || rawError.includes('TypeScript')) {
     return 'Erreur TypeScript dans le code source. Le projet contient des erreurs de types qui empechent la compilation.'
   }
@@ -81,21 +91,29 @@ const getFriendlyError = (rawError) => {
   return 'Echec du deploiement. Verifiez que le projet est compatible et ne contient pas d erreurs.'
 }
 
-router.post('/:id/upload', upload.single('file'), async (req, res) => {
+async function queueDeployment(id, userId, type) {
+  const result = await pool.query(`
+    WITH updated AS (
+      UPDATE apps SET status = 'building' WHERE id = $1 AND user_id = $2 AND status IS DISTINCT FROM 'building'
+      RETURNING id
+    )
+    INSERT INTO deployments (app_id, status, build_type)
+    SELECT id, 'building', $3 FROM updated RETURNING id
+  `, [id, userId, type])
+  return result.rows[0]?.id
+}
+
+router.post('/:id/upload', requireDocker, ownApp, upload.single('file'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'Aucun fichier recu' })
 
-  const { id } = req.params
+  const id = req.appId
   const appName = `app-${id}`
 
-  res.json({ message: 'Upload recu, build et deploiement en cours...' })
-
-  const deployment = await pool.query(
-    'INSERT INTO deployments (app_id, status) VALUES ($1, $2) RETURNING *',
-    [id, 'building']
-  )
-  const deploymentId = deployment.rows[0].id
-
+  let deploymentId
   try {
+    deploymentId = await queueDeployment(id, req.user.id, 'zip')
+    if (!deploymentId) return res.status(409).json({ error: 'Un déploiement est déjà en cours ou l’application a été supprimée.' })
+    res.status(202).json({ deploymentId, message: 'Upload reçu, déploiement en cours.' })
     const result = await buildApp(req.file.path, appName)
     const { imageName, exposePort, buildDir } = result
 
@@ -110,10 +128,10 @@ router.post('/:id/upload', upload.single('file'), async (req, res) => {
     }
 
     if (result.isCompose) {
-      const publicHost = process.env.PUBLIC_HOST || req.hostname || '23.22.191.227'
+      const publicHost = process.env.PUBLIC_HOST || 'localhost'
       await pool.query(
-        'UPDATE apps SET url = $1, port = $2, status = $3 WHERE id = $4',
-        [`http://${publicHost}:${exposePort}`, exposePort, 'running', id]
+        'UPDATE apps SET url = $1, port = $2, status = $3, deployment_config = $4 WHERE id = $5',
+        [`http://${publicHost}:${exposePort}`, exposePort, 'running', { compose: result.compose, service: result.service }, id]
       )
       await pool.query(
         'UPDATE deployments SET status = $1, image_name = $2 WHERE id = $3',
@@ -133,10 +151,10 @@ router.post('/:id/upload', upload.single('file'), async (req, res) => {
       networkName = dbResult.networkName
     }
 
-    const { url, port } = await deployApp(imageName, id, exposePort, dbEnv, networkName, req.hostname)
+    const { url, port } = await deployApp(imageName, id, exposePort, dbEnv, networkName)
 
     await pool.query(
-      'UPDATE apps SET url = $1, port = $2 WHERE id = $3',
+      `UPDATE apps SET url = $1, port = $2, status = 'running', deployment_config = '{}' WHERE id = $3`,
       [url, port, id]
     )
 
@@ -147,6 +165,7 @@ router.post('/:id/upload', upload.single('file'), async (req, res) => {
 
     console.log(`[DEPLOY] App ${appName} disponible sur ${url}`)
   } catch (err) {
+    if (!deploymentId) throw err
     const friendlyError = getFriendlyError(err.message)
     await pool.query(
       'UPDATE deployments SET status = $1, logs = $2 WHERE id = $3',
@@ -157,24 +176,24 @@ router.post('/:id/upload', upload.single('file'), async (req, res) => {
       ['failed', id]
     )
     console.error('[ERROR]', err.message)
+  } finally {
+    await unlink(req.file.path).catch((err) => console.warn('[UPLOAD] Nettoyage :', err.code))
   }
 })
 
-router.post('/:id/git', async (req, res) => {
+router.post('/:id/git', requireDocker, ownApp, async (req, res) => {
   const rawUrl = req.body?.repoUrl ? String(req.body.repoUrl).trim() : ''
   if (!rawUrl) return res.status(400).json({ error: 'URL du dépôt manquante.' })
-  if (!/^https?:\/\/[^\s]+$/i.test(rawUrl)) {
+  if (!/^https:\/\/github\.com\/[\w-]+\/[\w.-]+\/?$/i.test(rawUrl)) {
     return res.status(400).json({ error: 'URL invalide. Utilisez une URL GitHub HTTPS publique (ex: https://github.com/utilisateur/depot.git).' })
   }
 
   const repoUrl = rawUrl
-  const { id } = req.params
+  const id = req.appId
   const appName = `app-${id}`
 
   try {
-    const { execSync } = require('child_process')
-    execSync(`git ls-remote "${repoUrl}"`, {
-      stdio: 'pipe',
+    await run('git', ['-c', 'credential.helper=', 'ls-remote', '--', repoUrl, 'HEAD'], {
       timeout: 15000,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
     })
@@ -182,13 +201,9 @@ router.post('/:id/git', async (req, res) => {
     return res.status(400).json({ error: 'Dépôt GitHub introuvable ou privé. Vérifiez que le dépôt existe et qu\'il est public.' })
   }
 
-  res.json({ message: 'Clone git en cours, build et deploiement...' })
-
-  const deployment = await pool.query(
-    'INSERT INTO deployments (app_id, status) VALUES ($1, $2) RETURNING *',
-    [id, 'building']
-  )
-  const deploymentId = deployment.rows[0].id
+  const deploymentId = await queueDeployment(id, req.user.id, 'git')
+  if (!deploymentId) return res.status(409).json({ error: 'Un déploiement est déjà en cours ou l’application a été supprimée.' })
+  res.status(202).json({ deploymentId, message: 'Clone Git et déploiement en cours.' })
 
   try {
     const { cloneDir } = await cloneRepo(repoUrl)
@@ -206,10 +221,10 @@ router.post('/:id/git', async (req, res) => {
     }
 
     if (result.isCompose) {
-      const publicHost = process.env.PUBLIC_HOST || req.hostname || '23.22.191.227'
+      const publicHost = process.env.PUBLIC_HOST || 'localhost'
       await pool.query(
-        'UPDATE apps SET url = $1, port = $2, status = $3 WHERE id = $4',
-        [`http://${publicHost}:${exposePort}`, exposePort, 'running', id]
+        'UPDATE apps SET url = $1, port = $2, status = $3, deployment_config = $4 WHERE id = $5',
+        [`http://${publicHost}:${exposePort}`, exposePort, 'running', { compose: result.compose, service: result.service }, id]
       )
       await pool.query(
         'UPDATE deployments SET status = $1, image_name = $2 WHERE id = $3',
@@ -229,10 +244,10 @@ router.post('/:id/git', async (req, res) => {
       networkName = dbResult.networkName
     }
 
-    const { url, port } = await deployApp(imageName, id, exposePort, dbEnv, networkName, req.hostname)
+    const { url, port } = await deployApp(imageName, id, exposePort, dbEnv, networkName)
 
     await pool.query(
-      'UPDATE apps SET url = $1, port = $2 WHERE id = $3',
+      `UPDATE apps SET url = $1, port = $2, status = 'running', deployment_config = '{}' WHERE id = $3`,
       [url, port, id]
     )
 

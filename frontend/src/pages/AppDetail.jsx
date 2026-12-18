@@ -3,8 +3,10 @@ import axios from 'axios'
 import { useAuth } from '../context/AuthContext'
 import { useParams, useNavigate } from 'react-router-dom'
 import { API_BASE_URL } from '../config'
+import { useDockerCapability } from '../context/CapabilitiesContext'
 
 export default function AppDetail() {
+  const docker = useDockerCapability()
   const [app, setApp] = useState(null)
   const [logs, setLogs] = useState('')
   const [stats, setStats] = useState(null)
@@ -15,6 +17,7 @@ export default function AppDetail() {
   const [newKey, setNewKey] = useState('')
   const [newValue, setNewValue] = useState('')
   const [envSaving, setEnvSaving] = useState(false)
+  const [archive, setArchive] = useState(null)
   const [structure, setStructure] = useState(null)
   const { token } = useAuth()
   const { id } = useParams()
@@ -27,18 +30,20 @@ export default function AppDetail() {
       return
     }
     fetchApp()
-    fetchStats()
     fetchDeployments()
     fetchEnv()
-    fetchStructure()
-    const statsInterval = setInterval(fetchStats, 5000)
-    const cleanupLogs = streamLogs()
-
-    return () => {
-      clearInterval(statsInterval)
-      if (cleanupLogs) cleanupLogs()
-    }
+    const interval = setInterval(() => { fetchApp(); fetchDeployments() }, 2500)
+    return () => clearInterval(interval)
   }, [id, token])
+
+  useEffect(() => {
+    if (!docker || !token || app?.id !== Number(id) || app.status !== 'running') return
+    setLogs('')
+    fetchStats()
+    const interval = setInterval(fetchStats, 5000)
+    const cleanupLogs = streamLogs()
+    return () => { clearInterval(interval); cleanupLogs?.() }
+  }, [docker, id, token, app?.id, app?.status])
 
   const fetchApp = async () => {
     try {
@@ -74,17 +79,6 @@ export default function AppDetail() {
     } catch (e) {}
   }
 
-  const fetchStructure = async () => {
-    try {
-      const res = await axios.get(`${API_BASE_URL}/api/apps/${id}/structure`, {
-        headers: { Authorization: `Bearer ${token}` }
-      })
-      if (res.data.structure) {
-        setStructure(typeof res.data.structure === 'string' ? JSON.parse(res.data.structure) : res.data.structure)
-      }
-    } catch (e) {}
-  }
-
   const handleSaveEnv = async (updatedEnv) => {
     setEnvSaving(true)
     try {
@@ -94,7 +88,7 @@ export default function AppDetail() {
         { headers: { Authorization: `Bearer ${token}` } }
       )
       setEnvVars(res.data.env || updatedEnv)
-      setActionMessage({ text: 'Variables d\'environnement enregistrées ! Cliquez sur Redémarrer pour appliquer.', type: 'success' })
+      setActionMessage({ text: 'Variables enregistrées. Redéployez l’archive pour appliquer les changements.', type: 'success' })
     } catch (err) {
       setActionMessage({ text: 'Erreur lors de la sauvegarde des variables d\'environnement', type: 'error' })
     } finally {
@@ -145,16 +139,35 @@ export default function AppDetail() {
       `${API_BASE_URL}/api/monitor/${id}/logs?token=${token}`
     )
     es.onmessage = (e) => {
-      setLogs(prev => prev + e.data + '\n')
+      setLogs(prev => (prev + e.data + '\n').slice(-30000))
       if (logsRef.current) {
         logsRef.current.scrollTop = logsRef.current.scrollHeight
       }
     }
-    es.onerror = () => {
-      // Silently close on error or when connection terminates
-      es.close()
-    }
     return () => es.close()
+  }
+
+  const redeploy = async (event) => {
+    event.preventDefault()
+    if (!archive) return
+    const form = event.currentTarget
+    const data = new FormData()
+    data.append('file', archive)
+    setActionLoading(true)
+    try {
+      await axios.post(`${API_BASE_URL}/api/apps/${id}/upload`, data, {
+        headers: { Authorization: `Bearer ${token}` }, timeout: 30000,
+      })
+      setArchive(null)
+      form.reset()
+      setActionMessage({ text: 'Redéploiement lancé. Suivez son état dans l’historique.', type: 'success' })
+      await Promise.all([fetchApp(), fetchDeployments()])
+    } catch (err) {
+      setActionMessage({ text: err.response?.data?.error || 'Impossible de redéployer l’archive.', type: 'error' })
+    } finally {
+      setActionLoading(false)
+    }
+    es.onerror = () => es.close()
   }
 
   const handleAction = async (action) => {
@@ -187,9 +200,7 @@ export default function AppDetail() {
 
   const appStatus = app?.status || 'unknown'
   const isRunning = appStatus === 'running'
-  const publicUrl = app?.url
-    ? app.url.replace('localhost', window.location.hostname).replace('127.0.0.1', window.location.hostname)
-    : ''
+  const publicUrl = isRunning ? app?.url : ''
 
   return (
     <div style={{ maxWidth: '900px', margin: '0 auto', padding: '2rem 1rem' }}>
@@ -263,7 +274,7 @@ export default function AppDetail() {
             </div>
 
             {/* Container Lifecycle Actions */}
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
+            {docker === true && <div style={{ display: 'flex', gap: '0.5rem' }}>
               {isRunning ? (
                 <>
                   <button
@@ -299,7 +310,7 @@ export default function AppDetail() {
                     ⏹ Arrêter
                   </button>
                 </>
-              ) : (
+              ) : appStatus === 'stopped' && (
                 <button
                   onClick={() => handleAction('start')}
                   disabled={actionLoading}
@@ -317,7 +328,7 @@ export default function AppDetail() {
                   ▶ Démarrer
                 </button>
               )}
-            </div>
+            </div>}
           </div>
 
           {publicUrl && (
@@ -380,10 +391,15 @@ export default function AppDetail() {
               Variables d'environnement (.env)
             </h3>
             <p style={{ fontSize: '0.8rem', color: '#64748b', margin: '4px 0 0 0' }}>
-              Injectées dans le conteneur Docker lors du démarrage et redémarrage
+              {docker ? 'Déploiement ZIP simple : les variables sont appliquées à la recréation du conteneur. Pour Compose, configurez les variables dans le projet Compose.' : 'Les variables sont enregistrées dans NexusDeploy. Ce service Railway ne lance pas de conteneurs applicatifs.'}
             </p>
           </div>
         </div>
+
+        {app && docker === true && <form onSubmit={redeploy} style={{ marginBottom: '1rem', display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <input type="file" accept=".zip" aria-label="Archive ZIP à redéployer" onChange={(event) => setArchive(event.target.files[0] || null)} />
+          <button type="submit" disabled={!archive || actionLoading || appStatus === 'building'}>Redéployer le ZIP</button>
+        </form>}
 
         {/* Form to add new env var */}
         <form onSubmit={handleAddEnv} style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
@@ -545,7 +561,7 @@ export default function AppDetail() {
                     {d.status}
                   </span>
                   <span style={{ fontSize: '0.85rem', color: '#555' }}>
-                    {d.image_name || 'Build en cours'}
+                    {d.image_name || (d.status === 'failed' ? 'Build interrompu ou en échec' : 'Build en cours')}
                   </span>
                 </div>
                 <span style={{ fontSize: '0.8rem', color: '#aaa' }}>
