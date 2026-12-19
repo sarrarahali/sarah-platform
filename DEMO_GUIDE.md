@@ -3,6 +3,20 @@
 
 > Ce document résume l'architecture technique, les instructions de démarrage et le scénario complet de démonstration pour la soutenance / le rapport de stage.
 
+## Parcours de soutenance — gratuit, sur votre ordinateur
+
+**Avant la séance, avec Internet :** ouvrez Docker Desktop, lancez `docker pull nginx:alpine`, puis `docker compose up -d prometheus alertmanager grafana`. Sur Windows, lancez `./start.ps1` depuis PowerShell pour démarrer NexusDeploy et générer les ZIP. Les jours suivants, réutilisez le même dossier, conservez le volume PostgreSQL et lancez les mêmes services. Une fois les images et les dépendances téléchargées, ne faites pas de `docker compose down -v` ni de nettoyage d’images avant la soutenance.
+
+| Temps | Démonstration | Résultat à montrer |
+| --- | --- | --- |
+| 0:00–0:45 | Ouvrez [le tableau de bord local](http://localhost:5173/dashboard), inscrivez-vous et connectez-vous avec un compte de démonstration. | Les formulaires ZIP et Git sont visibles. |
+| 0:45–1:15 | Chargez `samples/sample-05-broken.zip`. | Le déploiement échoue avant le build ; l’historique explique que `package.json` est invalide. |
+| 1:15–2:15 | Dans la même application, redéployez `samples/sample-02-node.zip` et ouvrez l’URL publiée. | Une vraie API Express répond. Affichez les diagnostics de build, les logs en direct et les métriques. Si Internet est indisponible, utilisez `samples/sample-04-offline-compose.zip` : Nginx démarre à partir de l’image locale, sans téléchargement. |
+| 2:15–3:00 | Importez `https://github.com/docker/welcome-to-docker` dans une **nouvelle** application. Faites cette étape à l’avance pour l’enregistrement. | L’historique montre le clonage et le build, puis le site répond. Le clonage nécessite Internet : gardez une vidéo et le déploiement déjà lancé en secours. |
+| 3:00–4:00 | Gardez un conteneur actif pendant au moins 15 secondes et ouvrez [Grafana](http://localhost:3001/d/paas-prod-overview). Filtrez sur son ID. Revenez dans NexusDeploy pour l’arrêter et le redémarrer. | Les panneaux CPU et mémoire affichent les mesures du service. L’application redevient accessible après le démarrage. |
+
+**Vérification avant le jour J :** coupez le Wi-Fi après avoir préparé la machine et refaites le parcours ZIP avec `sample-04-offline-compose.zip`. Gardez l’application Git déjà déployée. Le site Vercel peut servir à présenter l’accès public, mais seuls le tableau de bord local et son moteur Docker gèrent les conteneurs dans cette configuration.
+
 ---
 
 ## 🏗️ 1. Architecture Système

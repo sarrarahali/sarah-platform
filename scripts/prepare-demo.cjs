@@ -40,12 +40,16 @@ function prepare() {
     ['01-static-landing', 'sample-01-static.zip'],
     ['02-node-express-api', 'sample-02-node.zip'],
     ['03-python-flask', 'sample-03-python.zip'],
+    ['04-offline-compose', 'sample-04-offline-compose.zip'],
   ]
   for (const [directory, archive] of samples) {
     const zip = new AdmZip()
     zip.addLocalFolder(path.join(root, 'samples', directory))
     zip.writeZip(path.join(root, 'samples', archive))
   }
+  const broken = new AdmZip()
+  broken.addFile('package.json', Buffer.from('{ "name": "demo", "version": }\n'))
+  broken.writeZip(path.join(root, 'samples', 'sample-05-broken.zip'))
   console.log('Archives de démo disponibles dans samples/.')
 }
 
