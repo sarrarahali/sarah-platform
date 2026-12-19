@@ -2,11 +2,13 @@
 
 **Vercel** sert le frontend React. **Railway** exécute l’API Express et héberge PostgreSQL sur son réseau privé. **GitHub Actions** teste la plateforme, déploie l’API, vérifie sa disponibilité et ses règles CORS, puis déploie le frontend et vérifie `/dashboard`.
 
+Déploiement actuel : [NexusDeploy](https://nexusdeploy-lemon.vercel.app) · [API `/health`](https://nexusdeploy-api-production.up.railway.app/health). Le projet Railway `reliable-unity` utilise le plan Free : ses services peuvent se mettre en veille, donc le premier accès peut prendre plus de temps.
+
 Le service Railway géré ne fournit pas de daemon Docker au conteneur de l’API. Le mode cloud permet de s’inscrire, se connecter, enregistrer des applications et consulter leurs données. Les builds ZIP/Git, les logs et le cycle de vie des conteneurs restent disponibles sur l’installation Docker. Si ces fonctions doivent aussi tourner en ligne, il faut un hôte Docker dédié pour le moteur, ou une intégration de déploiement différente. Ne publiez pas le socket Docker. Vérifiez les [limites du plan Railway](https://railway.com/pricing) avant la soutenance.
 
 ## 1. Créer les services
 
-1. **Vercel :** créez un projet Vite pour le contenu de `frontend/`. Avec le workflow fourni, le CLI envoie `frontend/` comme racine de l’archive. Laissez la racine du projet Vercel à `.` et utilisez Node **22.x**. Retenez le domaine de production HTTPS. Le fichier `frontend/vercel.json` permet de recharger directement `/dashboard` et `/app/:id`.
+1. **Vercel :** créez un projet Vite pour le contenu de `frontend/`. Avec le workflow fourni, le CLI envoie `frontend/` comme racine de l’archive. Laissez la racine du projet Vercel à `.` et utilisez Node **22.x**. Retenez le domaine de production HTTPS. Le fichier `frontend/vercel.json` permet de recharger directement `/dashboard` et `/app/:id`. Il n’est pas nécessaire de connecter le dépôt GitHub à Vercel : GitHub Actions envoie le code via le CLI.
 2. **Railway :** dans un nouveau projet, ajoutez le service **Postgres** et un service vide **API**. Désactivez le proxy TCP public de PostgreSQL s’il est activé. Sur le service API, générez un domaine public et configurez le **Healthcheck Path** sur `/health` (timeout 120 s). Laissez la racine de service à `/` : le workflow envoie `backend/` comme racine.
 3. Dans les variables du service **API**, configurez :
 
