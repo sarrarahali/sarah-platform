@@ -54,7 +54,7 @@ Le script démarre automatiquement :
 2. L'API Backend Node.js sur `http://localhost:3000`
 3. L'application Frontend React sur `http://localhost:5173`
 
-Avant le passage, contrôlez `http://127.0.0.1:3000/health` puis lancez `node scripts/smoke-demo.cjs` depuis la racine. Le test déploie l’exemple Express et vérifie notamment ses logs, ses métriques et son redéploiement. Gardez un déploiement prêt à montrer en secours et préchauffez les images avant la séance.
+Avant le passage, contrôlez `http://127.0.0.1:3000/health` puis lancez `node scripts/smoke-demo.cjs` depuis la racine. Le test déploie l’exemple Express et vérifie notamment ses logs, ses métriques et son redéploiement. `node scripts/smoke-git.cjs` déploie un exemple GitHub public et vérifie son URL. Ouvrez **http://localhost:5173** pour montrer les deux parcours : le domaine Vercel ne dispose pas de moteur Docker. Gardez un déploiement prêt à montrer en secours et préchauffez les images avant la séance.
 
 ---
 

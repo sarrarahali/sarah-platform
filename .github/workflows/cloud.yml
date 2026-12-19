@@ -44,6 +44,7 @@ jobs:
           curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:3000/health
           node scripts/smoke-demo.cjs
           node scripts/smoke-compose.cjs
+          node scripts/smoke-git.cjs
           DEPLOYMENT_MODE=cloud FRONTEND_ORIGIN=https://nexusdeploy.example.test PORT=3200 node backend/src/app.js >> api.log 2>&1 &
           cloud_pid=$!
           curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:3200/health

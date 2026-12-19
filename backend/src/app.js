@@ -3,7 +3,7 @@ const cors = require('cors')
 const pool = require('./db')
 const { getJwtSecret } = require('./jwtSecret')
 const { MulterError } = require('multer')
-const { dockerEnabled } = require('./middleware/dockerRuntime')
+const { dockerEnabled, dockerAvailable } = require('./middleware/dockerRuntime')
 const { setTimeout: delay } = require('node:timers/promises')
 
 const authRoutes = require('./routes/auth')
@@ -21,7 +21,10 @@ app.use('/api/auth', authRoutes)
 app.use('/api/apps', appRoutes)
 app.use('/api/monitor', monitorRoutes)
 app.use('/api/deployments', deploymentRoutes)
-app.get('/api/capabilities', (req, res) => res.json({ docker: dockerEnabled() }))
+app.get('/api/capabilities', async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  res.json({ docker: await dockerAvailable() })
+})
 app.use('/metrics', metricsRoutes)
 
 app.get('/', (req, res) => {
