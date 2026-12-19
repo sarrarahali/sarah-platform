@@ -22,7 +22,7 @@ scrape_configs:
       - targets: ["host.docker.internal:3000"]
         labels:
           environment: "production"
-          service: "paas-backend"
+          component: "paas-backend"
 
   - job_name: "alertmanager"
     static_configs:
