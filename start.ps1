@@ -19,7 +19,11 @@ node (Join-Path $Root 'scripts\prepare-demo.cjs')
 if ($LASTEXITCODE -ne 0) { throw 'Demo preparation failed.' }
 if ($PrepareOnly) { exit 0 }
 
+docker compose --project-directory $Root up -d prometheus alertmanager grafana
+if ($LASTEXITCODE -ne 0) { throw 'The monitoring stack could not start.' }
+
 $EscapedRoot = $Root.Replace("'", "''")
 Start-Process powershell.exe -ArgumentList "-NoExit -Command `"Set-Location -LiteralPath '$EscapedRoot\backend'; npm.cmd start`""
 Start-Process powershell.exe -ArgumentList "-NoExit -Command `"Set-Location -LiteralPath '$EscapedRoot\frontend'; npm.cmd run dev`""
 Write-Host 'Frontend: http://localhost:5173 | API readiness: http://127.0.0.1:3000/health'
+Write-Host 'Grafana: http://localhost:3001/dashboards'

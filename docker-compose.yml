@@ -79,6 +79,7 @@ services:
       - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources
       - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards
       - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards/json
+      - ./monitoring/grafana/app-dashboards:/etc/grafana/app-dashboards:ro
       - grafana_data:/var/lib/grafana
     networks:
       - sarah-network

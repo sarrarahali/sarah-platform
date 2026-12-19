@@ -385,6 +385,18 @@ export default function AppDetail() {
             </div>
           )}
 
+          {docker === true && (app.port || deployments.some(deployment => deployment.status === 'success')) ? (
+            <div style={{ marginTop: '0.75rem' }}>
+              <a href={`http://${window.location.hostname}:3001/d/nexusdeploy-app-${app.id}`} target="_blank" rel="noopener noreferrer"
+                style={{ color: '#7c3aed', fontSize: '0.9rem', fontWeight: '600' }}>
+                Ouvrir le tableau de bord Grafana ↗
+              </a>
+              <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '0.25rem' }}>
+                Les premières mesures et le tableau de bord peuvent prendre quelques secondes à apparaître.
+              </div>
+            </div>
+          ) : null}
+
           {/* Tech Stack Detection */}
           {structure && (
             <div style={{ marginTop: '1.2rem', paddingTop: '1rem', borderTop: '1px solid #f1f5f9' }}>

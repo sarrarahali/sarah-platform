@@ -6,6 +6,7 @@ const { cloneRepo } = require('./gitCloner')
 const { deployApp } = require('./deployer')
 const { detectDatabase, startDatabase } = require('./dbManager')
 const { removeBuildDirectory } = require('./buildDirectory')
+const { syncGrafanaDashboards } = require('./grafanaDashboards')
 
 async function runDeployment(app, deploymentId, { zipPath, repoUrl }) {
   const { id } = app
@@ -83,6 +84,7 @@ async function runDeployment(app, deploymentId, { zipPath, repoUrl }) {
         failure ? 'failed' : 'success', snapshot(), failure ? 'Consultez les logs du déploiement.' : null,
         result?.imageName || null, result?.buildId || null, deploymentId,
       ])
+      if (!failure) void syncGrafanaDashboards()
     } finally {
       // Compose needs the source directory for future stop/start/delete operations.
       const retainedDir = runtimeConfig.compose && dirname(runtimeConfig.compose)

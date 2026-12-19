@@ -9,3 +9,11 @@ providers:
     editable: true
     options:
       path: /etc/grafana/provisioning/dashboards/json
+  - name: "NexusDeploy Applications"
+    orgId: 1
+    folder: "NexusDeploy Applications"
+    type: file
+    updateIntervalSeconds: 15
+    disableDeletion: false
+    options:
+      path: /etc/grafana/app-dashboards

@@ -53,7 +53,7 @@ export default function Navbar() {
         {token ? (
           <>
             {docker === true && <a
-              href={`http://${window.location.hostname}:3001`}
+              href={`http://${window.location.hostname}:3001/dashboards`}
               target="_blank"
               rel="noopener noreferrer"
               style={{

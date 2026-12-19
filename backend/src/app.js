@@ -4,6 +4,7 @@ const pool = require('./db')
 const { getJwtSecret } = require('./jwtSecret')
 const { MulterError } = require('multer')
 const { dockerEnabled, dockerAvailable } = require('./middleware/dockerRuntime')
+const { syncGrafanaDashboards } = require('./services/grafanaDashboards')
 const { setTimeout: delay } = require('node:timers/promises')
 
 const authRoutes = require('./routes/auth')
@@ -78,6 +79,7 @@ async function start() {
     server.once('error', reject)
   })
   console.log(`NexusDeploy API: http://${host}:${port} (PostgreSQL prêt)`)
+  void syncGrafanaDashboards()
 }
 
 if (require.main === module) {

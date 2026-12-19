@@ -4,6 +4,7 @@ const { promisify } = require('node:util')
 const { getRuntime, composeEnvironment } = require('../services/composeRuntime')
 const { dockerEnabled } = require('../middleware/dockerRuntime')
 const { removeBuildDirectory } = require('../services/buildDirectory')
+const { syncGrafanaDashboards } = require('../services/grafanaDashboards')
 const run = promisify(execFile)
 
 const createApp = async (req, res) => {
@@ -93,6 +94,7 @@ const deleteApp = async (req, res) => {
     // 3. Delete database records
     await pool.query('DELETE FROM deployments WHERE app_id = $1', [id])
     await pool.query('DELETE FROM apps WHERE id = $1 AND user_id = $2', [id, userId])
+    void syncGrafanaDashboards()
 
     res.json({ message: 'Application et conteneurs supprimés avec succès' })
   } catch (err) {
