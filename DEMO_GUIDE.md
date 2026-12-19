@@ -17,6 +17,24 @@
 
 **Vérification avant le jour J :** coupez le Wi-Fi après avoir préparé la machine et refaites le parcours ZIP avec `sample-04-offline-compose.zip`. Gardez l’application Git déjà déployée. Le site Vercel peut servir à présenter l’accès public, mais seuls le tableau de bord local et son moteur Docker gèrent les conteneurs dans cette configuration.
 
+### Refaire la démo DevopsAcademy sur un autre PC
+
+Installez **Git**, **Node.js 22.12+** et **Docker Desktop** (conteneurs Linux), puis ouvrez Docker Desktop. Dans PowerShell :
+
+```powershell
+git clone https://github.com/sarrarahali/sarah-platform.git
+cd sarah-platform
+.\start.ps1
+node scripts/prepare-devopsacademy.cjs
+```
+
+Si le dépôt est déjà cloné, lancez `git pull --ff-only` sur `main` au lieu de `git clone`. Internet est nécessaire pour préparer la machine, télécharger la révision de DevopsAcademy et effectuer le premier build.
+
+1. Ouvrez [NexusDeploy en local](http://localhost:5173/dashboard) et créez votre compte sur ce PC. Les comptes et déploiements locaux ne sont pas copiés par Git.
+2. Cliquez sur **Déployer via ZIP** puis sélectionnez `samples/DevopsAcademy-Fresh-Demo.zip`. Le script inclut un `JWT_SECRET` et des identifiants MySQL générés pour cette archive : aucune variable à saisir. Gardez le ZIP en local.
+3. Ouvrez [DevopsAcademy](http://localhost:8086) après le déploiement. Les ports `8086` (frontend) et `5003` (API) doivent être libres. La base MySQL est interne au projet Compose.
+4. Depuis la fiche du projet, ouvrez **Logs en direct** puis **Ouvrir le tableau de bord Grafana** (`admin` / `admin` par défaut sur une nouvelle installation locale). Attendez quelques secondes pour les premières mesures.
+
 ---
 
 ## 🏗️ 1. Architecture Système
