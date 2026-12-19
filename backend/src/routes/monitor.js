@@ -6,7 +6,8 @@ const run = promisify(execFile)
 const protect = require('../middleware/authMiddleware')
 const ownApp = require('../middleware/ownApp')
 const { requireDocker } = require('../middleware/dockerRuntime')
-const { getRuntime, composeEnvironment } = require('../services/composeRuntime')
+const { getRuntime } = require('../services/composeRuntime')
+const { createInterface } = require('node:readline')
 
 // Recent alerts cache
 const receivedAlerts = []
@@ -48,10 +49,11 @@ router.get('/alerts', (req, res) => {
 
 // Protected container logs and stats
 router.get('/:id/logs', protect, requireDocker, ownApp, async (req, res) => {
-  const { container: containerName, args, cwd } = await getRuntime(req.ownedApp)
-  if (!args && !containerName) return res.sendStatus(204)
+  const { container, logContainers } = await getRuntime(req.ownedApp)
+  const targets = logContainers || (container ? [{ id: container }] : [])
+  if (!targets.length) return res.sendStatus(204)
   try {
-    if (!args) await run('docker', ['inspect', '--type', 'container', containerName], { timeout: 5000 })
+    if (!logContainers) await run('docker', ['inspect', '--type', 'container', container], { timeout: 5000 })
   } catch {
     return res.sendStatus(204)
   }
@@ -61,22 +63,24 @@ router.get('/:id/logs', protect, requireDocker, ownApp, async (req, res) => {
   res.setHeader('Connection', 'keep-alive')
 
   res.flushHeaders()
-  const command = args ? [...args, 'logs', '--no-color', '-f', '--tail', '50'] : ['logs', '-f', '--tail', '50', containerName]
-  const logs = spawn('docker', command, { cwd, env: args ? composeEnvironment() : process.env })
   const heartbeat = setInterval(() => res.write(': keepalive\n\n'), 15000)
-
-  const send = (data) => {
-    const lines = data.toString().trimEnd().split(/\r?\n/)
-    res.write(lines.map(line => `data: ${line}\n`).join('') + '\n')
-  }
-  logs.stdout.on('data', send)
-  logs.stderr.on('data', send)
-  logs.on('error', () => res.end('data: Docker est indisponible.\n\n'))
-  logs.on('close', () => res.end())
+  let active = targets.length
+  const children = targets.map(({ id, service }) => {
+    const logs = spawn('docker', ['logs', '-f', '--tail', '50', id])
+    const send = line => {
+      if (!res.destroyed && !res.writableEnded) res.write(`data: ${service ? `${service} | ` : ''}${line}\n\n`)
+    }
+    for (const input of [logs.stdout, logs.stderr]) createInterface({ input }).on('line', send)
+    logs.on('error', () => send('Docker est indisponible.'))
+    logs.on('close', () => {
+      if (--active === 0 && !res.destroyed) res.end()
+    })
+    return logs
+  })
 
   res.on('close', () => {
     clearInterval(heartbeat)
-    logs.kill()
+    for (const child of children) child.kill()
   })
 })
 

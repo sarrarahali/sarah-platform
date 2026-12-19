@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { setTimeout: delay } = require('node:timers/promises')
+const { rename } = require('node:fs/promises')
+const { dirname, join } = require('node:path')
 const AdmZip = require('../backend/node_modules/adm-zip')
 const checkLog = require('./check-log.cjs')
 
@@ -67,9 +69,17 @@ async function main() {
     for (const service of ['frontend', 'postgres']) {
       assert.match(samples, new RegExp(`paas_container_memory_bytes\\{app_id="${app.id}",service="${service}"`))
     }
-    const logs = await fetch(`${api}/api/monitor/${app.id}/logs`, { headers, signal: AbortSignal.timeout(6000) })
-    assert.equal(logs.status, 200)
-    await checkLog(logs, /nginx/i)
+    // An existing stack must still expose its logs if Compose can no longer interpolate its variables.
+    const envFile = join(dirname(running.deployment_config.compose), '.env')
+    const backup = `${envFile}.smoke-backup`
+    await rename(envFile, backup)
+    try {
+      const logs = await fetch(`${api}/api/monitor/${app.id}/logs`, { headers, signal: AbortSignal.timeout(6000) })
+      assert.equal(logs.status, 200)
+      await checkLog(logs, /frontend \| .*nginx/i)
+    } finally {
+      await rename(backup, envFile)
+    }
     assert.equal((await request(`${route}/stop`, 200, { method: 'POST', headers })).status, 'stopped')
     assert.equal((await request(`${route}/start`, 200, { method: 'POST', headers })).status, 'running')
   } finally {

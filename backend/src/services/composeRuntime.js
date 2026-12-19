@@ -80,7 +80,12 @@ async function getRuntime(app) {
     ? containers.find(item => item.Config.Labels['com.docker.compose.service'] === config.service)
     : httpCandidates(containers, { excludeApiPort: false })[0]
   const file = config.compose || containers[0]?.Config.Labels['com.docker.compose.project.config_files']?.split(',')[0]
-  return { container: selected?.Id || selected?.id, args: file && composeArgs(project, file), cwd: file && dirname(file) }
+  return {
+    container: selected?.Id || selected?.id,
+    logContainers: containers.map(item => ({ id: item.Id, service: item.Config.Labels['com.docker.compose.service'] })),
+    args: file && composeArgs(project, file),
+    cwd: file && dirname(file),
+  }
 }
 
 module.exports = { composeFiles, composeArgs, composeEnvironment, findHttpService, getRuntime, httpCandidates, respondsToHttp }
