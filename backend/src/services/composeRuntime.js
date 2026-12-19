@@ -47,27 +47,33 @@ function httpCandidates(containers, { excludeApiPort = true } = {}) {
 
 async function findHttpService(project, timeout = 30000) {
   const deadline = Date.now() + timeout
-  do {
+  while (true) {
     const candidates = httpCandidates(await composeContainers(project))
-    for (const priority of [0, 1]) {
+    // A fast API must not win while the browser-facing service is still starting.
+    const hasFrontend = candidates.some(item => item.priority === 0)
+    const priorities = hasFrontend && Date.now() < deadline ? [0] : [0, 1]
+    for (const priority of priorities) {
       const checked = await Promise.all(candidates.filter(item => item.priority === priority).map(async (item) => {
-        return await respondsToHttp(item.host, item.port) ? item : null
+        return await respondsToHttp(item.host, item.port, { requirePage: true }) ? item : null
       }))
       const match = checked.find(Boolean)
       if (match) return match
     }
-    if (Date.now() < deadline) await delay(750)
-  } while (Date.now() < deadline)
-  throw new Error('Aucun service HTTP Compose ne répond. Publiez le frontend ou l’API sur un port hôte libre, différent du port de NexusDeploy.')
+    if (priorities.includes(1) && Date.now() >= deadline) break
+    await delay(Math.max(0, Math.min(750, deadline - Date.now())))
+  }
+  throw new Error('Aucune page HTTP Compose n’est accessible à la racine (/). Vérifiez les ports publiés et la route d’accueil du frontend ou de l’API.')
 }
 
-async function respondsToHttp(host, port) {
+async function respondsToHttp(host, port, { requirePage = false } = {}) {
   const response = await fetch(`http://${host}:${port}/`, {
     redirect: 'manual', signal: AbortSignal.timeout(1500),
   }).catch(() => null)
   if (!response) return false
   if (response.body) await response.body.cancel().catch(() => {})
-  return response.status < 500
+  return requirePage
+    ? response.status < 400 || response.status === 401 || response.status === 403
+    : response.status < 500
 }
 
 async function getRuntime(app) {

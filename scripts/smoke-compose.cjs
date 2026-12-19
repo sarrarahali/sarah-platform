@@ -35,8 +35,12 @@ async function main() {
     environment:
       POSTGRES_PASSWORD: \${SAMPLE_DB_PASSWORD:?Set SAMPLE_DB_PASSWORD in the sample dotenv file}
     ports: ["127.0.0.1::5432"]
+  backend:
+    image: nginx:alpine
+    ports: ["127.0.0.1::80"]
   frontend:
     image: nginx:alpine
+    command: ["sh", "-c", "sleep 6; exec nginx -g 'daemon off;'"]
     ports: ["127.0.0.1::80"]
 `))
   const form = new FormData()
@@ -53,6 +57,7 @@ async function main() {
     assert.equal(deployment?.status, 'success', deployment?.logs)
     assert.match(deployment.logs, /Validation Docker Compose/)
     const { app: running } = await request(route, 200, { headers })
+    assert.equal(running.deployment_config.service, 'frontend')
     const site = await fetch(running.url, { signal: AbortSignal.timeout(10000) })
     assert.equal(site.status, 200)
     assert.match(await site.text(), /Welcome to nginx/)
