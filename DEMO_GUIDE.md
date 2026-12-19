@@ -35,6 +35,12 @@ Si le dépôt est déjà cloné, lancez `git pull --ff-only` sur `main` au lieu 
 3. Ouvrez [DevopsAcademy](http://localhost:8086) après le déploiement. Les ports `8086` (frontend) et `5003` (API) doivent être libres. La base MySQL est interne au projet Compose.
 4. Depuis la fiche du projet, ouvrez **Logs en direct** puis **Ouvrir le tableau de bord Grafana** (`admin` / `admin` par défaut sur une nouvelle installation locale). Attendez quelques secondes pour les premières mesures.
 
+### Refaire la démo SparkFlix depuis GitHub
+
+1. Dans [NexusDeploy en local](http://localhost:5173/dashboard), créez une nouvelle application avec **Déployer depuis GitHub** et utilisez `https://github.com/Azizkh07/Spark-Flix`.
+2. Attendez le succès dans **Historique des déploiements**, puis ouvrez le lien de l’application : [localhost:8090](http://localhost:8090). Le port `5000` sert l’API ; `/api/health` répond, mais `/` n’est pas une page web. Laissez les ports `8090`, `5000`, `8081`, `8082`, `7077` et `4040` libres pour ce projet.
+3. Ouvrez **Ouvrir le tableau de bord Grafana** dans la fiche de cette nouvelle application. NexusDeploy crée son tableau avec l’ID attribué sur ce PC.
+
 ---
 
 ## 🏗️ 1. Architecture Système
