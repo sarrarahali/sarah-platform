@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { setTimeout: delay } = require('node:timers/promises')
 const AdmZip = require('../backend/node_modules/adm-zip')
+const checkLog = require('./check-log.cjs')
 
 const api = process.env.SMOKE_API || 'http://127.0.0.1:3000'
 
@@ -48,21 +49,27 @@ async function main() {
       await delay(1000)
     }
     assert.equal(deployment?.status, 'success', deployment?.logs)
+    assert.match(deployment.logs, /Validation Docker Compose/)
     const { app: running } = await request(route, 200, { headers })
     const site = await fetch(running.url, { signal: AbortSignal.timeout(10000) })
     assert.equal(site.status, 200)
     assert.match(await site.text(), /Welcome to nginx/)
     const stats = await request(`/api/monitor/${app.id}/stats`, 200, { headers })
     assert.match(stats.cpu, /%$/)
+    let samples = ''
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const metrics = await fetch(`${api}/metrics`, { signal: AbortSignal.timeout(12000) })
+      assert.equal(metrics.status, 200)
+      samples = await metrics.text()
+      if (samples.includes(`paas_container_memory_bytes{app_id="${app.id}"`)) break
+      await delay(1000)
+    }
+    for (const service of ['frontend', 'postgres']) {
+      assert.match(samples, new RegExp(`paas_container_memory_bytes\\{app_id="${app.id}",service="${service}"`))
+    }
     const logs = await fetch(`${api}/api/monitor/${app.id}/logs`, { headers, signal: AbortSignal.timeout(6000) })
     assert.equal(logs.status, 200)
-    const reader = logs.body.getReader()
-    try {
-      const { value } = await reader.read()
-      assert.match(new TextDecoder().decode(value), /nginx/i)
-    } finally {
-      await reader.cancel()
-    }
+    await checkLog(logs, /nginx/i)
     assert.equal((await request(`${route}/stop`, 200, { method: 'POST', headers })).status, 'stopped')
     assert.equal((await request(`${route}/start`, 200, { method: 'POST', headers })).status, 'running')
   } finally {

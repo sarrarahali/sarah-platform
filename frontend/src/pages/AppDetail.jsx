@@ -9,6 +9,7 @@ export default function AppDetail() {
   const docker = useDockerCapability()
   const [app, setApp] = useState(null)
   const [logs, setLogs] = useState('')
+  const [runtimeLogError, setRuntimeLogError] = useState('')
   const [stats, setStats] = useState(null)
   const [deployments, setDeployments] = useState([])
   const [actionLoading, setActionLoading] = useState(false)
@@ -18,6 +19,7 @@ export default function AppDetail() {
   const [newValue, setNewValue] = useState('')
   const [envSaving, setEnvSaving] = useState(false)
   const [archive, setArchive] = useState(null)
+  const [repoUrl, setRepoUrl] = useState('')
   const [structure, setStructure] = useState(null)
   const { token } = useAuth()
   const { id } = useParams()
@@ -37,8 +39,9 @@ export default function AppDetail() {
   }, [id, token])
 
   useEffect(() => {
-    if (!docker || !token || app?.id !== Number(id) || app.status !== 'running') return
+    if (!docker || !token || app?.id !== Number(id) || !['running', 'failed', 'stopped'].includes(app.status)) return
     setLogs('')
+    setRuntimeLogError('')
     fetchStats()
     const interval = setInterval(fetchStats, 5000)
     const cleanupLogs = streamLogs()
@@ -135,17 +138,38 @@ export default function AppDetail() {
 
   const streamLogs = () => {
     if (!token || !id) return
-    const es = new EventSource(
-      `${API_BASE_URL}/api/monitor/${id}/logs?token=${token}`
-    )
-    es.onmessage = (e) => {
-      setLogs(prev => (prev + e.data + '\n').slice(-30000))
-      if (logsRef.current) {
-        logsRef.current.scrollTop = logsRef.current.scrollHeight
+    const controller = new AbortController()
+    const follow = async () => {
+      const response = await fetch(`${API_BASE_URL}/api/monitor/${id}/logs`, {
+        headers: { Authorization: `Bearer ${token}` }, signal: controller.signal,
+      })
+      if (!response.ok || !response.body) throw new Error('Logs du conteneur indisponibles.')
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+      let buffer = ''
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += value
+          const events = buffer.split('\n\n')
+          buffer = events.pop()
+          for (const event of events) {
+            const lines = event.split('\n').filter(line => line.startsWith('data: '))
+            if (lines.length) setLogs(prev => (prev + lines.map(line => line.slice(6)).join('\n') + '\n').slice(-30000))
+          }
+        }
+      } finally {
+        reader.releaseLock()
       }
+      throw new Error('Le flux de logs est terminé. Rechargez la page pour le rouvrir.')
     }
-    return () => es.close()
+    follow().catch(err => { if (!controller.signal.aborted) setRuntimeLogError(err.message) })
+    return () => controller.abort()
   }
+
+  useEffect(() => {
+    if (logsRef.current) logsRef.current.scrollTop = logsRef.current.scrollHeight
+  }, [logs])
 
   const redeploy = async (event) => {
     event.preventDefault()
@@ -167,7 +191,23 @@ export default function AppDetail() {
     } finally {
       setActionLoading(false)
     }
-    es.onerror = () => es.close()
+  }
+
+  const redeployGit = async (event) => {
+    event.preventDefault()
+    if (!repoUrl.trim()) return
+    setActionLoading(true)
+    try {
+      await axios.post(`${API_BASE_URL}/api/apps/${id}/git`, { repoUrl: repoUrl.trim() }, {
+        headers: { Authorization: `Bearer ${token}` }, timeout: 15000,
+      })
+      setActionMessage({ text: 'Déploiement Git lancé. Suivez son état dans l’historique.', type: 'success' })
+      await Promise.all([fetchApp(), fetchDeployments()])
+    } catch (err) {
+      setActionMessage({ text: err.response?.data?.error || 'Impossible de lancer le déploiement Git.', type: 'error' })
+    } finally {
+      setActionLoading(false)
+    }
   }
 
   const handleAction = async (action) => {
@@ -400,6 +440,10 @@ export default function AppDetail() {
           <input type="file" accept=".zip" aria-label="Archive ZIP à redéployer" onChange={(event) => setArchive(event.target.files[0] || null)} />
           <button type="submit" disabled={!archive || actionLoading || appStatus === 'building'}>Redéployer le ZIP</button>
         </form>}
+        {app && docker === true && <form onSubmit={redeployGit} style={{ marginBottom: '1rem', display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <input type="url" aria-label="URL du dépôt GitHub à déployer" placeholder="https://github.com/utilisateur/depot" value={repoUrl} onChange={event => setRepoUrl(event.target.value)} />
+          <button type="submit" disabled={!repoUrl.trim() || actionLoading || appStatus === 'building'}>Redéployer depuis GitHub</button>
+        </form>}
 
         {/* Form to add new env var */}
         <form onSubmit={handleAddEnv} style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
@@ -568,34 +612,11 @@ export default function AppDetail() {
                   {new Date(d.created_at).toLocaleString()}
                 </span>
               </div>
-              {d.status === 'failed' && d.logs && (
-                <div style={{
-                  marginTop: '0.75rem',
-                  background: '#fff5f5',
-                  border: '1px solid #fc8181',
-                  padding: '1rem',
-                  borderRadius: '8px',
-                }}>
-                  <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    marginBottom: '0.5rem'
-                  }}>
-                    <span style={{ fontSize: '1rem' }}>❌</span>
-                    <strong style={{ color: '#e53e3e', fontSize: '0.9rem' }}>
-                      Échec du déploiement
-                    </strong>
-                  </div>
-                  <p style={{
-                    color: '#c53030',
-                    fontSize: '0.85rem',
-                    margin: 0,
-                    lineHeight: '1.5'
-                  }}>
-                    {d.logs}
-                  </p>
-                </div>
+              {d.logs && (
+                <details style={{ marginTop: '0.75rem' }}>
+                  <summary style={{ cursor: 'pointer' }}>Diagnostics et logs de déploiement</summary>
+                  <pre style={{ maxHeight: '22rem', overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{d.logs}</pre>
+                </details>
               )}
             </div>
           )
@@ -646,7 +667,8 @@ export default function AppDetail() {
           lineHeight: '1.6'
         }}>
           <pre style={{ color: '#22c55e', margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-            {logs || (isRunning ? 'En attente de nouveaux logs...' : 'Conteneur arrêté ou aucun log disponible.')}
+            {logs || (docker && isRunning ? 'En attente de nouveaux logs…' : 'Aucun log de conteneur disponible.')}
+            {runtimeLogError && `\n${runtimeLogError}`}
           </pre>
         </div>
       </div>

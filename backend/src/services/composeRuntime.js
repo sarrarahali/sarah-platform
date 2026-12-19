@@ -51,12 +51,7 @@ async function findHttpService(project, timeout = 30000) {
     const candidates = httpCandidates(await composeContainers(project))
     for (const priority of [0, 1]) {
       const checked = await Promise.all(candidates.filter(item => item.priority === priority).map(async (item) => {
-        const response = await fetch(`http://${item.host}:${item.port}/`, {
-          redirect: 'manual', signal: AbortSignal.timeout(1500),
-        }).catch(() => null)
-        if (!response) return null
-        if (response.body) await response.body.cancel().catch(() => {})
-        return response.status < 500 ? item : null
+        return await respondsToHttp(item.host, item.port) ? item : null
       }))
       const match = checked.find(Boolean)
       if (match) return match
@@ -64,6 +59,15 @@ async function findHttpService(project, timeout = 30000) {
     if (Date.now() < deadline) await delay(750)
   } while (Date.now() < deadline)
   throw new Error('Aucun service HTTP Compose ne répond. Publiez le frontend ou l’API sur un port hôte libre, différent du port de NexusDeploy.')
+}
+
+async function respondsToHttp(host, port) {
+  const response = await fetch(`http://${host}:${port}/`, {
+    redirect: 'manual', signal: AbortSignal.timeout(1500),
+  }).catch(() => null)
+  if (!response) return false
+  if (response.body) await response.body.cancel().catch(() => {})
+  return response.status < 500
 }
 
 async function getRuntime(app) {
@@ -79,4 +83,4 @@ async function getRuntime(app) {
   return { container: selected?.Id || selected?.id, args: file && composeArgs(project, file), cwd: file && dirname(file) }
 }
 
-module.exports = { composeFiles, composeArgs, composeEnvironment, findHttpService, getRuntime, httpCandidates }
+module.exports = { composeFiles, composeArgs, composeEnvironment, findHttpService, getRuntime, httpCandidates, respondsToHttp }

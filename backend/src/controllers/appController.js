@@ -3,6 +3,7 @@ const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
 const { getRuntime, composeEnvironment } = require('../services/composeRuntime')
 const { dockerEnabled } = require('../middleware/dockerRuntime')
+const { removeBuildDirectory } = require('../services/buildDirectory')
 const run = promisify(execFile)
 
 const createApp = async (req, res) => {
@@ -79,6 +80,7 @@ const deleteApp = async (req, res) => {
       const runtime = await getRuntime(req.ownedApp)
       if (runtime.args) {
         await run('docker', [...runtime.args, 'down'], { timeout: 60000, env: composeEnvironment(), cwd: runtime.cwd })
+        await removeBuildDirectory(runtime.args[4]).catch(err => console.warn('[DEPLOY] Nettoyage :', err.code))
       } else {
         for (const name of [`sarah-container-${id}`, `sarah-db-${id}`]) {
           await run('docker', ['rm', '-f', name], { timeout: 15000 }).catch(err => {

@@ -89,7 +89,8 @@ export default function Dashboard() {
       setName('')
       setFile(null)
       setApiOffline(false)
-      fetchApps()
+      if (file) navigate(`/app/${appId}`)
+      else fetchApps()
     } catch (err) {
       if (err.response?.status === 401) {
         logout()
@@ -125,7 +126,7 @@ export default function Dashboard() {
       setGitUrl('')
       setGitName('')
       setApiOffline(false)
-      fetchApps()
+      navigate(`/app/${createdAppId}`)
     } catch (err) {
       if (createdAppId && err.response?.status === 400) {
         try {

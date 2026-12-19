@@ -43,6 +43,7 @@ app.use((err, req, res, next) => {
     const tooLarge = err.code === 'LIMIT_FILE_SIZE'
     return res.status(tooLarge ? 413 : 400).json({ error: tooLarge ? 'L’archive dépasse 25 Mo.' : 'Envoi de fichier invalide.' })
   }
+  if (err.code === 'ZIP_ONLY') return res.status(400).json({ error: err.message })
   if (err.status === 400) return res.status(400).json({ error: 'Requête invalide.' })
   console.error('[API]', err.code || err.message)
   res.status(500).json({ error: 'Erreur serveur.' })
@@ -62,7 +63,7 @@ async function start() {
   if (dockerEnabled()) {
     // The local engine is single-process; builds from a previous process cannot resume.
     await pool.query(`WITH interrupted AS (
-      UPDATE deployments SET status = 'failed', logs = 'Build interrompu par le redémarrage de NexusDeploy. Relancez le déploiement.'
+      UPDATE deployments SET status = 'failed', logs = concat(logs, E'\n', 'Build interrompu par le redémarrage de NexusDeploy. Relancez le déploiement.')
       WHERE status = 'building' RETURNING app_id
     ) UPDATE apps SET status = 'failed' WHERE status = 'building' AND id IN (SELECT app_id FROM interrupted)`)
   }

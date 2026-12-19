@@ -15,10 +15,10 @@ const storage = multer.diskStorage({
 
 const fileFilter = (req, file, cb) => {
   if (file.mimetype === 'application/zip' || 
-      file.originalname.endsWith('.zip')) {
+      /\.zip$/i.test(file.originalname)) {
     cb(null, true)
   } else {
-    cb(Object.assign(new Error('Seulement les fichiers ZIP sont acceptés'), { status: 400 }), false)
+    cb(Object.assign(new Error('Seuls les fichiers ZIP sont acceptés.'), { code: 'ZIP_ONLY' }), false)
   }
 }
 

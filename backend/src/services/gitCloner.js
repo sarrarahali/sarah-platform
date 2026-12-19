@@ -30,7 +30,7 @@ const cloneRepo = async (repoUrl) => {
         err.message.includes('Repository not found')) {
       throw new Error('REPO_NOT_FOUND: Repository introuvable. Vérifiez l URL.')
     }
-    throw new Error(`GIT_ERROR: ${err.message}`)
+    throw new Error(err.killed ? 'Le clone Git a dépassé le délai maximal.' : 'Le clone Git a échoué. Vérifiez le dépôt et la disponibilité de GitHub.')
   }
 
   console.log(`[GIT] Clone termine dans ${cloneDir}`)

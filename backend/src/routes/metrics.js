@@ -1,6 +1,8 @@
 const express = require('express')
 const router = express.Router()
 const pool = require('../db')
+const { dockerEnabled } = require('../middleware/dockerRuntime')
+const { containerMetrics } = require('../services/containerMetrics')
 
 // In-memory metrics storage
 const httpRequestsTotal = {}
@@ -17,8 +19,8 @@ const metricsMiddleware = (req, res, next) => {
     const durationSeconds = duration[0] + duration[1] / 1e9
     
     // Normalize path to avoid high cardinality (e.g. /api/apps/12 -> /api/apps/:id)
-    const route = req.baseUrl || req.path.replace(/\/\d+/g, '/:id')
-    const key = `${req.method}_${route}_${res.statusCode}`
+    const route = req.baseUrl || (typeof req.route?.path === 'string' ? req.route.path : 'unmatched')
+    const key = JSON.stringify([req.method, route, res.statusCode])
     
     httpRequestsTotal[key] = (httpRequestsTotal[key] || 0) + 1
     
@@ -91,7 +93,7 @@ router.get('/', async (req, res) => {
     output += `paas_apps_total ${appsCount}\n\n`
 
     output += `# HELP paas_deployments_total Total deployments registered by status\n`
-    output += `# TYPE paas_deployments_total counter\n`
+    output += `# TYPE paas_deployments_total gauge\n`
     if (deploymentStats.length === 0) {
       output += `paas_deployments_total{status="none"} 0\n`
     } else {
@@ -105,14 +107,10 @@ router.get('/', async (req, res) => {
     output += `# HELP paas_http_requests_total Total number of HTTP requests processed by the API\n`
     output += `# TYPE paas_http_requests_total counter\n`
     const requestKeys = Object.keys(httpRequestsTotal)
-    if (requestKeys.length === 0) {
-      output += `paas_http_requests_total{method="GET",route="/",status="200"} 1\n`
-    } else {
-      requestKeys.forEach(k => {
-        const [method, route, status] = k.split('_')
-        output += `paas_http_requests_total{method="${method}",route="${route}",status="${status}"} ${httpRequestsTotal[k]}\n`
-      })
-    }
+    requestKeys.forEach(k => {
+      const [method, route, status] = JSON.parse(k)
+      output += `paas_http_requests_total{method=${JSON.stringify(method)},route=${JSON.stringify(route)},status="${status}"} ${httpRequestsTotal[k]}\n`
+    })
     output += `\n`
 
     // 4. Latency summary
@@ -122,6 +120,7 @@ router.get('/', async (req, res) => {
     output += `paas_http_request_duration_seconds{quantile="0.9"} ${p90.toFixed(4)}\n`
     output += `paas_http_request_duration_seconds{quantile="0.99"} ${p99.toFixed(4)}\n`
 
+    if (dockerEnabled()) output += await containerMetrics()
     res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8')
     res.send(output)
   } catch (err) {

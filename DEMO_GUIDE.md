@@ -121,3 +121,8 @@ Des applications d'exemple prêtes à être déployées sont disponibles dans le
 | **Sprint 6** | Monitoring & Observabilité | Logs temps réel en streaming (SSE), métriques CPU / RAM (`docker stats`), historique | ✅ Terminé |
 | **Sprint 7** | Interface Utilisateur | Dashboard React, badges de technologies détectées, éditeur de variables `.env` | ✅ Terminé |
 | **Sprint 8** | Stabilisation & Livrables | Scripts Windows (`start.ps1`) et Linux (`start.sh`), échantillons de démo, documentation | ✅ Terminé |
+# Logs et monitoring
+
+Après un upload ZIP ou Git, ouvrez **Historique des déploiements → Diagnostics et logs de déploiement**. Le diagnostic signale notamment le JSON invalide, les erreurs de syntaxe sur les points d’entrée Node.js détectés et les variables Compose manquantes. Corrigez les sources puis relancez le déploiement. Les logs de démarrage des services Compose sont regroupés dans **Logs en direct**. Les vues gardent une fenêtre des derniers messages ; elles ne sont pas une archive illimitée.
+
+Démarrez Grafana et Prometheus depuis la racine : `docker compose up -d prometheus alertmanager grafana`. Ouvrez [le tableau de bord Grafana](http://localhost:3001/d/paas-prod-overview) et sélectionnez l’ID de l’application pour voir le CPU et la mémoire des conteneurs actifs par service. [Prometheus Targets](http://localhost:9090/targets) doit indiquer `paas-backend-api` **UP**. La cible interroge l’API locale à `host.docker.internal:3000`. Si elle est inaccessible depuis Docker sur Linux, démarrez l’API avec `API_BIND_HOST=0.0.0.0` sur un réseau de démonstration privé ou limitez le port avec le pare-feu. Gardez le moteur Docker en accès privé et ne lui soumettez que des projets de confiance.

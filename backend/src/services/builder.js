@@ -6,10 +6,15 @@ const fs = require('fs')
 const crypto = require('crypto')
 const AdmZip = require('adm-zip')
 const { composeFiles, composeArgs, composeEnvironment, findHttpService } = require('./composeRuntime')
+const { diagnoseProject } = require('./projectDiagnosis')
 
-function runBuild(command, args, cwd, env = process.env) {
+function runBuild(command, args, cwd, log, env = process.env) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, env, stdio: 'inherit' })
+    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding('utf8')
+      stream.on('data', log)
+    }
     const timer = setTimeout(() => {
       child.kill()
       reject(new Error('Le délai maximal de construction Docker est dépassé.'))
@@ -24,17 +29,27 @@ function runBuild(command, args, cwd, env = process.env) {
   })
 }
 
-const buildApp = async (sourcePath, appName, isDir = false) => {
+const buildApp = async (sourcePath, appName, { isDir = false, log, setBuildDir, startRuntime }) => {
   const buildId = crypto.randomUUID()
   const buildDir = isDir ? sourcePath : path.join(__dirname, '../../builds', buildId)
 
-  console.log(`[BUILD] Starting build for ${appName}`)
+  setBuildDir(buildDir)
+  log(`[Build] Préparation des fichiers pour ${appName}.\n`)
 
   if (!isDir) {
     fs.mkdirSync(buildDir, { recursive: true })
-    const zip = new AdmZip(sourcePath)
-    zip.extractAllTo(buildDir, true)
-    console.log(`[BUILD] ZIP extracted to ${buildDir}`)
+    try {
+      const zip = new AdmZip(sourcePath)
+      const entries = zip.getEntries()
+      const size = entries.reduce((total, entry) => total + entry.header.size, 0)
+      if (entries.length > 20000 || size > 250 * 1024 * 1024) {
+        throw new Error('[Diagnostic] Le ZIP dépasse 250 Mo une fois décompressé ou contient plus de 20 000 fichiers.')
+      }
+      zip.extractAllTo(buildDir, true)
+    } catch (error) {
+      if (error.message.startsWith('[Diagnostic]')) throw error
+      throw new Error('[Diagnostic] Archive ZIP illisible. Recréez l’archive et réessayez.')
+    }
 
     const extracted = fs.readdirSync(buildDir)
     if (extracted.length === 1 && fs.statSync(path.join(buildDir, extracted[0])).isDirectory()) {
@@ -44,33 +59,40 @@ const buildApp = async (sourcePath, appName, isDir = false) => {
         fs.renameSync(path.join(innerDir, f), path.join(buildDir, f))
       })
       fs.rmdirSync(innerDir)
-      console.log(`[BUILD] Flattened root directory`)
     }
   } else {
     console.log(`[BUILD] Using cloned directory: ${buildDir}`)
   }
 
   const files = fs.readdirSync(buildDir)
+  const structure = await diagnoseProject(buildDir, files, (message) => log(`${message}\n`))
   const imageName = `sarah-${appName}:latest`
   let exposePort = 3000
 
   // ─── 1. Docker Compose ───────────────────────────────────────────────────
   const composeFile = composeFiles.find(file => files.includes(file))
   if (composeFile) {
-    console.log(`[BUILD] Docker Compose detected: ${composeFile}`)
+    log(`[Diagnostic] Validation Docker Compose : ${composeFile}\n`)
 
     const file = path.join(buildDir, composeFile)
     const project = `sarah-${appName}`
-    await runBuild('docker', [...composeArgs(project, file), 'up', '-d', '--build', '--wait', '--wait-timeout', '90', '--remove-orphans'], buildDir, composeEnvironment())
+    const args = composeArgs(project, file)
+    const env = composeEnvironment()
+    await runBuild('docker', [...args, 'config', '--quiet'], buildDir, log, env)
+    log('[Build] Construction des images Compose.\n')
+    await runBuild('docker', [...args, 'build'], buildDir, log, env)
+    startRuntime(file)
+    log('[Démarrage] Lancement des services Compose et recherche du port HTTP.\n')
+    await runBuild('docker', [...args, 'up', '-d', '--no-build', '--wait', '--wait-timeout', '90', '--remove-orphans'], buildDir, log, env)
     const service = await findHttpService(project)
 
     console.log(`[BUILD] Docker Compose started successfully`)
-    return { imageName: `compose-${appName}`, buildDir, buildId, exposePort: service.port, compose: file, service: service.service, isCompose: true }
+    return { imageName: `compose-${appName}`, buildDir, buildId, structure, exposePort: service.port, compose: file, service: service.service, isCompose: true }
   }
 
   // ─── 2. Existing Dockerfile ───────────────────────────────────────────────
   if (files.includes('Dockerfile')) {
-    console.log(`[BUILD] Existing Dockerfile detected`)
+    log('[Build] Utilisation du Dockerfile fourni.\n')
     try {
       const content = fs.readFileSync(path.join(buildDir, 'Dockerfile'), 'utf8')
       const match = content.match(/EXPOSE\s+(\d+)/i)
@@ -80,19 +102,19 @@ const buildApp = async (sourcePath, appName, isDir = false) => {
       }
     } catch (e) {}
 
-    await runBuild('docker', ['build', '-t', imageName, '.'], buildDir)
+    await runBuild('docker', ['build', '-t', imageName, '.'], buildDir, log, composeEnvironment())
     console.log(`[BUILD] Docker build successful: ${imageName}`)
-    return { imageName, buildDir, buildId, exposePort, projectType: 'docker' }
+    return { imageName, buildDir, buildId, structure, exposePort, projectType: 'docker' }
   }
 
   // ─── 3. Nixpacks ─────────────────────────────────────────────────────────
   try {
-    console.log(`[BUILD] Attempting Nixpacks build...`)
-    await runBuild('nixpacks', ['build', '.', '--name', imageName, '--no-cache'], buildDir, { ...process.env, DOCKER_BUILDKIT: '0' })
+    log('[Build] Tentative de construction avec Nixpacks.\n')
+    await runBuild('nixpacks', ['build', '.', '--name', imageName, '--no-cache'], buildDir, log, { ...composeEnvironment(), DOCKER_BUILDKIT: '0' })
     console.log(`[BUILD] Nixpacks build successful: ${imageName}`)
 
     try {
-      const { stdout: plan } = await run('nixpacks', ['plan', '.'], { cwd: buildDir })
+      const { stdout: plan } = await run('nixpacks', ['plan', '.'], { cwd: buildDir, env: composeEnvironment(), timeout: 5000 })
       const portMatch = plan.match(/"port":\s*"?(\d+)"?/)
       if (portMatch) {
         exposePort = parseInt(portMatch[1])
@@ -100,10 +122,10 @@ const buildApp = async (sourcePath, appName, isDir = false) => {
       }
     } catch (e) {}
 
-    return { imageName, buildDir, buildId, exposePort, projectType: 'nixpacks' }
+    return { imageName, buildDir, buildId, structure, exposePort, projectType: 'nixpacks' }
 
   } catch (nixpacksError) {
-    console.log(`[BUILD] Nixpacks failed, generating Dockerfile...`)
+    log(`[Build] Nixpacks indisponible ou en échec (${nixpacksError.code || nixpacksError.message}). Génération d’un Dockerfile.\n`)
   }
 
   // ─── 4. Auto-generate Dockerfile ─────────────────────────────────────────
@@ -144,7 +166,7 @@ RUN npm install --production --legacy-peer-deps
 COPY backend/ .
 COPY --from=frontend-builder /frontend/${frontendDist} ./public
 EXPOSE 3000
-CMD ["node", "${backendMain}"]
+CMD ${JSON.stringify(['node', backendMain])}
 `
     exposePort = 3000
 
@@ -190,7 +212,7 @@ CMD ["nginx", "-g", "daemon off;"]
     } else {
       const startCmd = pkg.scripts?.start
         ? '["npm", "start"]'
-        : `["node", "${fs.existsSync(path.join(buildDir, mainFile)) ? mainFile : (fs.existsSync(path.join(buildDir, 'server.js')) ? 'server.js' : (fs.existsSync(path.join(buildDir, 'app.js')) ? 'app.js' : mainFile))}"]`
+        : JSON.stringify(['node', [mainFile, 'server.js', 'app.js'].find(file => fs.existsSync(path.join(buildDir, file))) || mainFile])
       dockerfile = `FROM node:22-alpine
 WORKDIR /app
 COPY package*.json ./
@@ -249,10 +271,10 @@ CMD ["nginx", "-g", "daemon off;"]
   }
 
   fs.writeFileSync(path.join(buildDir, 'Dockerfile'), dockerfile)
-  await runBuild('docker', ['build', '-t', imageName, '.'], buildDir)
+  await runBuild('docker', ['build', '-t', imageName, '.'], buildDir, log, composeEnvironment())
   console.log(`[BUILD] Docker build successful: ${imageName}`)
 
-  return { imageName, buildDir, buildId, exposePort, projectType: 'docker-generated' }
+  return { imageName, buildDir, buildId, structure, exposePort, projectType: 'docker-generated' }
 }
 
 module.exports = { buildApp }

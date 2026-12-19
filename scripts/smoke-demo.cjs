@@ -3,6 +3,8 @@ const { randomUUID } = require('node:crypto')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
+const checkLog = require('./check-log.cjs')
+const AdmZip = require('../backend/node_modules/adm-zip')
 
 const base = process.env.SMOKE_API || 'http://127.0.0.1:3000'
 const archive = path.join(__dirname, '../samples/sample-02-node.zip')
@@ -31,6 +33,7 @@ async function deploy(id, token, data, expectedMessage) {
     const deployment = deployments.find(item => item.id === deploymentId)
     assert.notEqual(deployment?.status, 'failed', deployment?.logs)
     if (deployment?.status === 'success') {
+      assert.match(deployment.logs, /\[Prêt\]/)
       const { app } = await request(`/api/apps/${id}`, { token })
       assert.equal(app.status, 'running')
       assert.match(app.structure?.backend?.framework || '', /express/i)
@@ -63,6 +66,22 @@ async function main() {
     await request(`/api/monitor/${app.id}/stats`, { token: other.token, status: 404 })
     const url = await deploy(app.id, token, data)
     assert.equal((await (await fetch(`${url}/health`)).json()).status, 'healthy')
+    const broken = new AdmZip()
+    broken.addFile('package.json', Buffer.from('{invalid json'))
+    const form = new FormData()
+    form.append('file', new Blob([broken.toBuffer()], { type: 'application/zip' }), 'broken.zip')
+    const { deploymentId } = await request(`${route}/upload`, { method: 'POST', body: form, token, status: 202 })
+    let rejected
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const { deployments } = await request(`/api/deployments/${app.id}/history`, { token })
+      rejected = deployments.find(item => item.id === deploymentId)
+      if (rejected?.status === 'failed') break
+      await delay(500)
+    }
+    assert.equal(rejected?.status, 'failed')
+    assert.match(rejected.logs, /package\.json est invalide/)
+    assert.equal((await request(route, { token })).app.url, url)
+    assert.equal((await fetch(url)).status, 200)
     const stats = await request(`/api/monitor/${app.id}/stats`, { token })
     assert.match(stats.cpu, /%$/)
     assert.match(stats.memory, /\//)
@@ -70,13 +89,7 @@ async function main() {
       headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(6000),
     })
     assert.equal(logs.status, 200)
-    const reader = logs.body.getReader()
-    try {
-      const log = await reader.read()
-      assert.match(new TextDecoder().decode(log.value), /SAMPLE API/)
-    } finally {
-      await reader.cancel()
-    }
+    await checkLog(logs, /SAMPLE API/)
 
     const message = 'Démo NexusDeploy : configuration mise à jour'
     await request(`${route}/env`, { method: 'POST', body: { env: { CUSTOM_MESSAGE: message } }, token })

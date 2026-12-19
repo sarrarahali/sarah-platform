@@ -1,6 +1,7 @@
 const { execSync } = require('child_process')
 const fs = require('fs')
 const path = require('path')
+const { setTimeout: delay } = require('node:timers/promises')
 
 const detectDatabase = (buildDir) => {
   const files = fs.readdirSync(buildDir)
@@ -23,7 +24,7 @@ const detectDatabase = (buildDir) => {
   return null
 }
 
-const startDatabase = (dbType, appId) => {
+const startDatabase = async (dbType, appId) => {
   const networkName = `sarah-network-${appId}`
   const dbContainerName = `sarah-db-${appId}`
 
@@ -114,7 +115,7 @@ const startDatabase = (dbType, appId) => {
   }
 
   console.log(`[DB] Attente démarrage de la base de données...`)
-  execSync('sleep 10')
+  await delay(10000)
 
   return { dbEnv, networkName, dbContainerName }
 }

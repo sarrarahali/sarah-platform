@@ -6,7 +6,7 @@ const run = promisify(execFile)
 const protect = require('../middleware/authMiddleware')
 const ownApp = require('../middleware/ownApp')
 const { requireDocker } = require('../middleware/dockerRuntime')
-const { getRuntime } = require('../services/composeRuntime')
+const { getRuntime, composeEnvironment } = require('../services/composeRuntime')
 
 // Recent alerts cache
 const receivedAlerts = []
@@ -48,10 +48,10 @@ router.get('/alerts', (req, res) => {
 
 // Protected container logs and stats
 router.get('/:id/logs', protect, requireDocker, ownApp, async (req, res) => {
-  const { container: containerName } = await getRuntime(req.ownedApp)
-  if (!containerName) return res.sendStatus(204)
+  const { container: containerName, args, cwd } = await getRuntime(req.ownedApp)
+  if (!args && !containerName) return res.sendStatus(204)
   try {
-    await run('docker', ['inspect', '--type', 'container', containerName], { timeout: 5000 })
+    if (!args) await run('docker', ['inspect', '--type', 'container', containerName], { timeout: 5000 })
   } catch {
     return res.sendStatus(204)
   }
@@ -61,7 +61,9 @@ router.get('/:id/logs', protect, requireDocker, ownApp, async (req, res) => {
   res.setHeader('Connection', 'keep-alive')
 
   res.flushHeaders()
-  const logs = spawn('docker', ['logs', '-f', '--tail', '50', containerName])
+  const command = args ? [...args, 'logs', '--no-color', '-f', '--tail', '50'] : ['logs', '-f', '--tail', '50', containerName]
+  const logs = spawn('docker', command, { cwd, env: args ? composeEnvironment() : process.env })
+  const heartbeat = setInterval(() => res.write(': keepalive\n\n'), 15000)
 
   const send = (data) => {
     const lines = data.toString().trimEnd().split(/\r?\n/)
@@ -73,6 +75,7 @@ router.get('/:id/logs', protect, requireDocker, ownApp, async (req, res) => {
   logs.on('close', () => res.end())
 
   res.on('close', () => {
+    clearInterval(heartbeat)
     logs.kill()
   })
 })

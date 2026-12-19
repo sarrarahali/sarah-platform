@@ -198,12 +198,36 @@
       "targets": [
         { "expr": "paas_deployments_total", "legendFormat": "{{status}}", "refId": "A" }
       ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percent" } },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 22 },
+      "id": 9,
+      "title": "Deployed Containers — CPU",
+      "type": "timeseries",
+      "targets": [{ "expr": "paas_container_cpu_percent{app_id=~\"$app_id\"}", "legendFormat": "App {{app_id}} / {{service}} ({{container}})", "refId": "A" }]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 22 },
+      "id": 10,
+      "title": "Deployed Containers — Memory",
+      "type": "timeseries",
+      "targets": [{ "expr": "paas_container_memory_bytes{app_id=~\"$app_id\"}", "legendFormat": "App {{app_id}} / {{service}} ({{container}})", "refId": "A" }]
     }
   ],
   "refresh": "5s",
   "schemaVersion": 39,
   "tags": ["paas", "devops", "monitoring"],
-  "templating": { "list": [] },
+  "templating": { "list": [{
+    "name": "app_id", "label": "Application ID", "type": "query",
+    "datasource": { "type": "prometheus", "uid": "prometheus" },
+    "query": "label_values(paas_container_memory_bytes, app_id)",
+    "includeAll": true, "allValue": ".*", "refresh": 2,
+    "current": { "text": "All", "value": "$__all" }
+  }] },
   "time": { "from": "now-15m", "to": "now" },
   "timepicker": {},
   "timezone": "browser",
